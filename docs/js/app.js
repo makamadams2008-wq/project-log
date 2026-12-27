@@ -457,6 +457,71 @@ function subtasks(t) {
       again('new', b => { b.tasks.push({ done: false, text: v }); });
     } }));
 }
+// Your own order within each group. Kept on this device; anything new goes on top.
+function sorted(l) {
+  const order = local.get('order:' + project, []);
+  return tickets.list.filter(t => t.lane === l).sort((a, b) => order.indexOf(a.n) - order.indexOf(b.n) || b.n - a.n);
+}
+function drop(n, to, before) {
+  const t = tickets.list.find(x => x.n === n); if (!t) return;
+  const groups = LANES.map(l => {
+    const g = sorted(l.id).map(x => x.n).filter(x => x !== n);
+    if (l.id === to) g.splice(before ? g.indexOf(before) : g.length, 0, n);
+    return g;
+  });
+  local.set('order:' + project, groups.flat());
+  if (t.lane === to) return drawTickets();
+  const labels = G.laneLabels(t, to);
+  edit(t, { labels }, { labels, lane: to });
+}
+// Dragging, by mouse or by holding a finger on a ticket. "Move to" does the same from the keyboard.
+let drag = null, justDragged = false;
+const line = el('div.drop-line');
+function lift() {
+  const r = drag.li.getBoundingClientRect();
+  Object.assign(drag, { on: true, dx: drag.x - r.left, dy: drag.y - r.top, ghost: el('div.ghost', { 'aria-hidden': true }, drag.li.querySelector('.ticket').cloneNode(true)) });
+  drag.ghost.style.width = r.width + 'px';
+  document.body.append(drag.ghost); document.body.classList.add('dragging'); drag.li.classList.add('lifted');
+  dragTo(drag.x, drag.y);
+}
+function dragTo(x, y) {
+  drag.ghost.style.transform = `translate(${x - drag.dx}px, ${y - drag.dy}px) rotate(1.5deg)`;
+  if (y < 70) scrollBy(0, -14); else if (y > innerHeight - 70) scrollBy(0, 14);
+  const gap = r => Math.max(r.left - x, x - r.right, 0) + Math.max(r.top - y, y - r.bottom, 0); // just outside a group still counts
+  const [group] = [...lists.querySelectorAll('section')].map(g => [g, gap(g.getBoundingClientRect())]).filter(g => g[1] < 110).sort((a, b) => a[1] - b[1])[0] || [];
+  drag.to = group?.dataset.lane; drag.before = null;
+  if (!group) return line.remove();
+  const next = [...group.querySelectorAll('li[data-n]')].find(li => { const r = li.getBoundingClientRect(); return li !== drag.li && y < r.top + r.height / 2; });
+  if (next) { drag.before = Number(next.dataset.n); next.before(line); } else (group.querySelector('ul') || group).append(line);
+}
+function endDrag(keep) {
+  const d = drag; drag = null;
+  if (!d) return;
+  clearTimeout(d.timer);
+  if (!d.on) return;
+  d.ghost.remove(); line.remove(); d.li.classList.remove('lifted'); document.body.classList.remove('dragging');
+  justDragged = true; setTimeout(() => { justDragged = false; });
+  if (keep && d.to) drop(d.n, d.to, d.before);
+}
+lists.addEventListener('pointerdown', e => {
+  const li = e.target.closest('.ticket')?.closest('li');
+  if (!li || e.button || e.target.closest('.done')) return;
+  drag = { li, n: Number(li.dataset.n), x: e.clientX, y: e.clientY, id: e.pointerId, touch: e.pointerType !== 'mouse' };
+  if (drag.touch) drag.timer = setTimeout(() => drag && lift(), 350);
+});
+document.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  if (drag.on) return dragTo(e.clientX, e.clientY);
+  if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+  if (drag.touch) endDrag(false); else { lift(); dragTo(e.clientX, e.clientY); } // a quick swipe is a scroll
+});
+document.addEventListener('pointerup', () => endDrag(true));
+document.addEventListener('pointercancel', () => endDrag(false));
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && drag?.on) endDrag(false); });
+document.addEventListener('touchmove', e => { if (drag?.on) e.preventDefault(); }, { passive: false });
+lists.addEventListener('contextmenu', e => { if (drag?.touch) e.preventDefault(); });
+lists.addEventListener('click', e => { if (justDragged) { e.stopPropagation(); e.preventDefault(); } }, true);
+
 function drawTickets() {
   if (pressed) return afterPress(drawTickets);
   drawNewTags();
@@ -464,10 +529,10 @@ function drawTickets() {
   lists.replaceChildren(
     tickets.error ? el('p.hint', {}, tickets.error) : '',
     ...LANES.map(l => {
-      const list = tickets.list.filter(t => t.lane === l.id);
-      return el('section.lane.' + l.id, {}, el('h2', {}, l.name), list.length ? el('ul', {}, list.map(t => {
+      const list = sorted(l.id);
+      return el('section.lane.' + l.id, { 'data-lane': l.id }, el('h2', {}, l.name, el('span', {}, String(list.length))), list.length ? el('ul', {}, list.map(t => {
         const open = tickets.open === t.n;
-        return el('li', {}, el('div.ticket', {},
+        return el('li', { 'data-n': t.n }, el('div.ticket', {},
           el('button.done', { type: 'button', 'aria-label': `Mark done: ${t.title}`, title: 'Mark done', onclick: () => finish(t) }),
           el('button.ticket-title', { type: 'button', 'aria-expanded': String(open), onclick: () => { tickets.open = open ? null : t.n; drawTickets(); } }, t.title, el('small', {}, [G.taskCount(t.body), ...Object.values(t.tags || {}).flat()].filter(Boolean).join(', ')))),
           open && el('div.ticket-more', {},
@@ -571,6 +636,7 @@ function show(v) {
 function readLink() {
   const h = location.hash; if (!h) return null;
   history.replaceState(null, '', location.pathname);
+  if (h === '#tickets') return { view: 'tickets' };
   if (!h.startsWith('#c=')) return {};
   try {
     const d = JSON.parse(new TextDecoder().decode(G.unb64(h.slice(3).replace(/-/g, '+').replace(/_/g, '/'))));
@@ -582,7 +648,7 @@ function readLink() {
 async function openLink(l) {
   await newNote(l?.note, l?.repo || project);
   if (l?.repo && l.repo !== project && local.get('token')) useProject(l.repo);
-  show('write'); if (local.get('token')) $('#body').focus();
+  show(l?.view || 'write'); if (local.get('token') && !l?.view) $('#body').focus();
 }
 
 $('#title').addEventListener('input', e => { draft.title = e.target.value; touch(); });
@@ -600,12 +666,12 @@ document.querySelectorAll('nav button').forEach(b => b.addEventListener('click',
   show(b.dataset.view); if (b.dataset.view === 'write') $('#body').focus();
 }));
 document.addEventListener('paste', e => {
-  if ($('#dialog').open || view === 'past' || saving || !local.get('token')) return;
+  if ($('#dialog').open || view !== 'write' || saving || !local.get('token')) return;
   const f = [...e.clipboardData.files].filter(x => x.type.startsWith('image/'));
   if (f.length && !e.clipboardData.types.includes('text/plain')) { e.preventDefault(); addPictures(f); }
 });
 document.addEventListener('dragover', e => e.preventDefault());
-document.addEventListener('drop', e => { e.preventDefault(); const f = [...e.dataTransfer.files].filter(x => x.type.startsWith('image/')); if (f.length && view !== 'past' && !saving) addPictures(f); });
+document.addEventListener('drop', e => { e.preventDefault(); const f = [...e.dataTransfer.files].filter(x => x.type.startsWith('image/')); if (f.length && view === 'write' && !saving) addPictures(f); });
 document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && view === 'write' && !$('#dialog').open && !$('#tickets').contains(e.target)) { e.preventDefault(); saveNote(); } });
 document.addEventListener('visibilitychange', () => { if (document.hidden) keep(); else loadTickets(); });
 addEventListener('pagehide', keep);
@@ -614,5 +680,5 @@ addEventListener('hashchange', () => { const l = readLink(); if (l && !saving) o
 setInterval(() => { if (!document.hidden) loadTickets(); }, 60000);
 
 await openLink(readLink());
-if (local.get('token')) { useProject(draft.project || project); $('#body').focus(); if (!projects().length && !draft.commit) projectDialog(); } else showConnect();
+if (local.get('token')) { useProject(draft.project || project); if (view === 'write') $('#body').focus(); if (!projects().length && !draft.commit) projectDialog(); } else showConnect();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

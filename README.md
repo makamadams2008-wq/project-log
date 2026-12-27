@@ -44,6 +44,12 @@ Your projects appear by themselves.
 
 It checks for changes every 30 seconds and shows open tickets from every project.
 
+## The tickets page
+
+**Tickets** shows Problems, Now and Next side by side. Drag a ticket to move or reorder it. On a touch screen, hold it for a moment first. To open straight to this page, bookmark the address with `#tickets` on the end.
+
+The order within a column is kept on each device. Everything else is shared.
+
 ## Documentation as a PDF
 
 Under **Past notes**, choose **Make a PDF**. It includes a contents page, every note with its pictures, and a table of all tickets. Filter the notes first to make a PDF of just those.
