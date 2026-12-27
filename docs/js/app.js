@@ -30,6 +30,7 @@ function useProject(repo) {
   options = mergeOptions(local.get('options:' + repo) || startOptions(), local.get('pending:' + repo));
   tickets.list = local.get('tickets:' + repo, []);
   tickets.open = null; tickets.fresh.clear(); tickets.error = '';
+  finished.open = false; finished.lastChild.replaceChildren();
   drawNote(); drawTickets();
   if (view === 'past') showPast();
   if (!repo || !local.get('token')) return;
@@ -496,7 +497,65 @@ function drawNewTags() {
   })));
 }
 const lists = el('div', { id: 'lists' });
-$('#tickets').append(add, lists);
+const finished = el('details', { id: 'finished', ontoggle: () => { if (finished.open) drawFinished(); } }, el('summary', {}, 'Finished tickets'), el('div'));
+$('#tickets').append(add, lists, finished);
+async function drawFinished() {
+  const repo = project, box = finished.lastChild;
+  if (!repo) return;
+  if (!box.children.length) box.replaceChildren(el('p.hint', {}, 'Loading…'));
+  try {
+    const list = (await G.allTickets(repo)).filter(t => t.closed && !gone.has(`${repo}#${t.n}`)).sort((a, b) => b.closed.localeCompare(a.closed));
+    if (repo !== project) return;
+    box.replaceChildren(list.length ? el('ul', {}, list.map(t => el('li', {}, el('span', {}, t.title, el('small', {}, `Finished ${day(t.closed)}`)), el('div.row', {},
+      el('button.quiet', { type: 'button', onclick: async e => { e.currentTarget.disabled = true; try { changed(repo, t.n, await G.patchTicket(t, { state: 'open' })); toast(`Opened again: ${t.title}`); } catch (err) { fail(err); } drawFinished(); } }, 'Open again'),
+      el('button.quiet.danger', { type: 'button', onclick: () => deleteTicketDialog(t) }, 'Delete'))))) : el('p.hint', {}, 'None yet.'));
+  } catch (e) { box.replaceChildren(el('p.hint', {}, e.message)); }
+}
+
+// ---------- deleting ----------
+const gone = new Set(); // deleted just now, in case GitHub's list still has them
+function ask(title, text, extra, go) {
+  const note = el('p.hint', { role: 'status' }), yes = el('button.main.red', { type: 'button', onclick: async () => {
+    yes.disabled = true; note.textContent = 'Deleting…';
+    try { await go(); closeDialog(); } catch (e) { note.textContent = `Not deleted. ${e.message}`; yes.disabled = false; }
+  } }, 'Delete');
+  openDialog(dialogHead(title), el('p', {}, text), extra || '', note, el('div.row', {}, yes, el('button.quiet', { type: 'button', autofocus: true, onclick: closeDialog }, 'Keep it')));
+}
+// Takes notes away with their pictures. Returns what is needed to put them back.
+async function removeNotes(repo, notes) {
+  const paths = new Set(notes.flatMap(n => [n.path, n.originalFile, ...n.shots.map(s => 'screenshots/' + s.file)]).filter(Boolean));
+  const files = (await G.listFiles(repo)).filter(f => paths.has(f.path)).map(f => ({ path: f.path, sha: f.sha }));
+  if (files.length) await G.saveFiles(repo, files.map(f => ({ path: f.path, sha: null })), notes.length === 1 ? `Delete note: ${notes[0].title}` : `Delete ${notes.length} notes`);
+  tree = { repo: null, files: [] };
+  return files;
+}
+function deleteNoteDialog(repo, n) {
+  ask('Delete this note?', `“${n.title}”${n.shots.length ? ` and its ${n.shots.length === 1 ? 'picture' : `${n.shots.length} pictures`}` : ''} will be taken out of your notes.`, null, async () => {
+    const files = await removeNotes(repo, [n]);
+    past.open = null; if (past.repo === repo) { past.notes = past.notes.filter(x => x.path !== n.path); drawPast(); }
+    toast('Note deleted.', 'Undo', async () => { try { await G.saveFiles(repo, files, `Put back note: ${n.title}`); toast('Your note is back.'); if (view === 'past') showPast(); } catch (e) { fail(e); } });
+  });
+}
+async function deleteTicketDialog(t) {
+  const also = el('input', { type: 'checkbox', id: 'also' }), row = el('div'); let linked = [];
+  ask('Delete this ticket?', `“${t.title}” will be gone for good, with its details and subtasks. GitHub can’t bring it back.`, row, async () => {
+    const notes = also.checked ? linked : [];
+    if (notes.length) await removeNotes(t.repo, notes);
+    const really = await G.deleteTicket(t);
+    gone.add(`${t.repo}#${t.n}`); edits.delete(`${t.repo}#${t.n}`);
+    if (tickets.open === t.n) tickets.open = null;
+    changed(t.repo, t.n, null);
+    if (past.repo === t.repo) { past.tickets = past.tickets.filter(x => x.n !== t.n); past.notes = past.notes.filter(n => !notes.includes(n) && !notes.some(x => x.path === n.path)); if (view === 'past') drawPast(); }
+    if (finished.open) drawFinished();
+    if (draft.ticket === t.n) { draft.ticket = null; draft.result = ''; touch(); drawTicketPicker(); }
+    if (really) toast('Ticket deleted.');
+    else toast('Hidden from the app. GitHub only lets you delete it for good on its own page, at the bottom right.', 'Open it', () => window.open(`https://github.com/${t.repo}/issues/${t.n}`, '_blank', 'noopener'));
+  });
+  try {
+    linked = (await loadNotes(t.repo)).filter(n => n.ticket === t.n);
+    if (linked.length && row.isConnected) row.replaceChildren(el('label.also', {}, also, ` Also delete ${linked.length === 1 ? 'the note' : `the ${linked.length} notes`} linked to it`));
+  } catch { /* offline: the delete itself will say so */ }
+}
 
 async function finish(t) {
   const at = tickets.fresh.get(t.n);
@@ -504,7 +563,8 @@ async function finish(t) {
   changed(t.repo, t.n, null);
   try {
     await G.patchTicket(t, { state: 'closed' });
-    toast(`Done: ${t.title}`, 'Undo', async () => { try { changed(t.repo, t.n, await G.patchTicket(t, { state: 'open' })); } catch (e) { fail(e); } });
+    if (finished.open) drawFinished();
+    toast(`Done: ${t.title}`, 'Undo', async () => { try { changed(t.repo, t.n, await G.patchTicket(t, { state: 'open' })); if (finished.open) drawFinished(); } catch (e) { fail(e); } });
   } catch (e) { changed(t.repo, t.n, at?.ticket || t); fail(e); }
 }
 // Edits to one ticket go up in order, and only the last answer is shown.
@@ -628,7 +688,8 @@ function drawTickets() {
             el('div.row', {}, LANES.filter(x => x.id !== t.lane).map(x => el('button.quiet', { type: 'button', onclick: () => { const labels = G.laneLabels(tickets.list.find(y => y.n === t.n) || t, x.id); edit(t, { labels }, { labels, lane: x.id, problem: labels.includes('problem') }); } }, `Move to ${x.one}`)),
               t.problem && el('button.quiet', { type: 'button', onclick: () => { Object.assign(past, { mode: 'problems', problem: t.n }); show('past'); } }, 'Timeline'),
               t.problem && t.lane !== 'problem' && el('button.quiet', { type: 'button', onclick: () => { const labels = t.labels.filter(l => l !== 'problem'); edit(t, { labels }, { labels, problem: false }); } }, 'Not a problem'),
-              el('a', { href: `https://github.com/${t.repo}/issues/${t.n}`, target: '_blank', rel: 'noopener' }, `#${t.n} on GitHub`))));
+              el('a', { href: `https://github.com/${t.repo}/issues/${t.n}`, target: '_blank', rel: 'noopener' }, `#${t.n} on GitHub`),
+              el('button.quiet.danger', { type: 'button', onclick: () => deleteTicketDialog(t) }, 'Delete'))));
       })) : el('p.hint', {}, 'None'));
     }));
   for (const [k, v] of Object.entries(half)) { const i = lists.querySelector(`[data-key="${k}"]`); if (i) i.value = v; }
@@ -640,22 +701,25 @@ lists.addEventListener('focusout', () => setTimeout(() => { if (behind) drawTick
 
 // ---------- past notes ----------
 const past = { repo: null, notes: [], open: null, filter: {}, mode: 'notes', problem: null, tickets: [] };
+async function loadNotes(repo) {
+  const files = await G.listFiles(repo);
+  tree = { repo, files };
+  return G.pool(files.filter(f => /^notes\/.+\.md$/.test(f.path)), 6, async f => {
+    let text = await blobs.get('text:' + f.sha).catch(() => null);
+    if (text == null) { text = new TextDecoder().decode(await G.readBlob(repo, f.sha)); blobs.put('text:' + f.sha, text).catch(() => {}); }
+    return fromMarkdown(text, f.path);
+  });
+}
 async function showPast() {
   const repo = project, box = $('#past');
   if (past.repo !== repo) Object.assign(past, { repo, notes: [], open: null, filter: {}, problem: past.problem && tickets.list.some(t => t.n === past.problem) ? past.problem : null, tickets: [] });
   if (!repo) return box.replaceChildren(el('p', {}, 'Choose a project to see its notes.'));
   if (!past.notes.length) box.replaceChildren(el('p.hint', {}, 'Loading notes…'));
   try {
-    const files = await G.listFiles(repo);
-    tree = { repo, files };
-    const notes = await G.pool(files.filter(f => /^notes\/.+\.md$/.test(f.path)), 6, async f => {
-      let text = await blobs.get('text:' + f.sha).catch(() => null);
-      if (text == null) { text = new TextDecoder().decode(await G.readBlob(repo, f.sha)); blobs.put('text:' + f.sha, text).catch(() => {}); }
-      return fromMarkdown(text, f.path);
-    });
+    const notes = await loadNotes(repo);
     if (past.repo !== repo) return;
     past.notes = notes.sort((a, b) => b.path.localeCompare(a.path));
-    if (past.mode === 'problems') past.tickets = await G.allTickets(repo);
+    if (past.mode === 'problems') past.tickets = (await G.allTickets(repo)).filter(t => !gone.has(`${repo}#${t.n}`));
     if (past.repo === repo) drawPast();
   } catch (e) {
     if (past.repo !== repo) return;
@@ -707,7 +771,8 @@ function timeline(repo, t, notes) {
       t.closed && el('button.quiet', { type: 'button', onclick: async e => {
         e.currentTarget.disabled = true;
         try { const back = await G.patchTicket(t, { state: 'open' }); changed(repo, t.n, back); await showPast(); toast('Opened again. It’s back under Problems.'); } catch (err) { fail(err); drawProblems(); }
-      } }, 'It came back, open it again')));
+      } }, 'It came back, open it again'),
+      el('div.row', {}, el('button.quiet.danger', { type: 'button', onclick: () => deleteTicketDialog(t) }, 'Delete this problem'))));
   };
   fill([]);
   G.ticketEvents(repo, t.n).then(fill).catch(() => {});
@@ -720,7 +785,7 @@ async function exportPdf(btn, notes) {
   btn.disabled = true;
   try {
     const { makePdf, save } = await import('./pdf.js');
-    const { blob, missing } = await makePdf({ project: short(repo), repo, notes, filter, tickets: await G.allTickets(repo), getPicture: file => loadPicture(repo, file), onStep: t => { btn.textContent = t; } });
+    const { blob, missing } = await makePdf({ project: short(repo), repo, notes, filter, tickets: (await G.allTickets(repo)).filter(t => !gone.has(`${repo}#${t.n}`)), getPicture: file => loadPicture(repo, file), onStep: t => { btn.textContent = t; } });
     save(blob, `${short(repo)} documentation${filter ? ' (filtered)' : ''}.pdf`);
     toast(missing ? `PDF saved, but ${missing} picture${missing > 1 ? 's' : ''} couldn’t be loaded.` : 'PDF saved to your downloads.');
   } catch (e) { fail(e); }
@@ -758,7 +823,8 @@ function drawPast() {
       n.ticket && el('p', {}, el('a', { href: `https://github.com/${repo}/issues/${Number(n.ticket)}`, target: '_blank', rel: 'noopener' }, `Ticket #${n.ticket}`), ` ${tickets.list.find(t => t.n === n.ticket)?.title || ''}${n.result ? ` (${resultName(n.result).toLowerCase()})` : ''}`),
       n.originalFile && original(repo, n),
       el('div.row', {}, el('button.quiet', { type: 'button', onclick: async () => { await newNote({ ...structuredClone(n), shots: n.shots.map(s => ({ ...s, tool: s.tool || '', id: uid() })) }, repo); show('write'); $('#body').focus(); } }, 'Edit'),
-        el('a', { href: G.webFile(repo, n.path), target: '_blank', rel: 'noopener' }, 'Open on GitHub')));
+        el('a', { href: G.webFile(repo, n.path), target: '_blank', rel: 'noopener' }, 'Open on GitHub'),
+        el('button.quiet.danger', { type: 'button', onclick: () => deleteNoteDialog(repo, n) }, 'Delete')));
   }
   list();
   box.replaceChildren(modes(), el('div.filters', {}, search, picks), results);

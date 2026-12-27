@@ -91,14 +91,14 @@ export const listRepos = opts => pages('/user/repos?affiliation=owner,collaborat
 // ---- tickets (GitHub Issues) ----
 export function toTicket(i, repo) {
   const labels = i.labels.map(l => typeof l === 'string' ? l : l.name);
-  return { n: i.number, title: i.title, body: i.body || '', labels, tags: readTags(labels), repo, created: i.created_at,
+  return { n: i.number, id: i.node_id, title: i.title, body: i.body || '', labels, tags: readTags(labels), repo, created: i.created_at,
     lane: ['now', 'next', 'problem'].find(l => labels.includes(l)) || 'next', problem: labels.includes('problem') }; // a problem you're working on is still a problem
 }
 export async function listTickets(repo, opts) {
   return (await pages(`/repos/${repo}/issues?state=open`, 5, opts)).filter(i => !i.pull_request).map(i => toTicket(i, repo));
 }
 export async function allTickets(repo) { // finished ones too
-  return (await pages(`/repos/${repo}/issues?state=all`)).filter(i => !i.pull_request).map(i => ({ ...toTicket(i, repo), closed: i.closed_at }));
+  return (await pages(`/repos/${repo}/issues?state=all`)).filter(i => !i.pull_request).map(i => ({ ...toTicket(i, repo), closed: i.closed_at })).filter(t => !t.labels.includes('deleted'));
 }
 export const addTicket = async (repo, title, lane, tags = []) => {
   await colorTags(repo, tags);
@@ -113,6 +113,18 @@ const sendPatch = async (t, body) => {
   if (body.labels) await colorTags(t.repo, body.labels);
   return toTicket(await gh(`/repos/${t.repo}/issues/${t.n}`, { method: 'PATCH', body }), t.repo);
 };
+// Deletes a ticket for good. If GitHub won't let this token do that, it is finished and labelled "deleted" so the app leaves it out.
+export async function deleteTicket(t) {
+  await turns.get(`${t.repo}#${t.n}`)?.catch(() => {});
+  const id = t.id || (await gh(`/repos/${t.repo}/issues/${t.n}`)).node_id;
+  try {
+    const r = await gh('/graphql', { method: 'POST', body: { query: 'mutation($id: ID!) { deleteIssue(input: { issueId: $id }) { clientMutationId } }', variables: { id } } });
+    if (!r?.errors?.length) return true;
+    console.warn(r.errors);
+  } catch (e) { if (![403, 404].includes(e.status)) throw e; }
+  await gh(`/repos/${t.repo}/issues/${t.n}`, { method: 'PATCH', body: { state: 'closed', state_reason: 'not_planned', labels: ['deleted'] } });
+  return false;
+}
 export const laneLabels = (t, lane) => [...t.labels.filter(l => !['done', 'now', 'next', lane].includes(l)), lane];
 
 // ---- files on the project-log branch ----
@@ -144,7 +156,8 @@ export async function readJson(repo, file) {
 export async function saveFiles(repo, files, message) {
   const tree = [];
   for (const f of files) {
-    if (f.bytes) {
+    if (f.sha !== undefined) tree.push({ path: f.path, mode: '100644', type: 'blob', sha: f.sha }); // null takes the file away
+    else if (f.bytes) {
       const b = await gh(`/repos/${repo}/git/blobs`, { method: 'POST', body: { content: b64(f.bytes), encoding: 'base64' } });
       tree.push({ path: f.path, mode: '100644', type: 'blob', sha: b.sha });
     } else tree.push({ path: f.path, mode: '100644', type: 'blob', content: f.text });

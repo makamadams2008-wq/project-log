@@ -50,6 +50,12 @@ It checks for changes every 30 seconds and shows open tickets from every project
 
 The order within a column is kept on each device. Everything else is shared.
 
+## Deleting
+
+Every ticket and saved note has a **Delete** button once you open it. Finished tickets are listed at the bottom of the **Tickets** page. Deleting a ticket is permanent. A deleted note can be put back with **Undo** for a few seconds, and an old copy stays in the branch's history.
+
+If GitHub won't let the token delete a ticket, the app hides it instead and links to the page where you can delete it.
+
 ## Spelling and grammar
 
 **Check writing** lists likely mistakes under your note. Nothing changes until you pick a fix, and it never suggests rewording. It runs on your device with [Harper](https://writewithharper.com), so your notes aren't sent anywhere. The first use downloads about 8 MB.
