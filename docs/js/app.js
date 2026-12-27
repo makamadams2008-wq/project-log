@@ -37,7 +37,7 @@ function useProject(repo) {
   G.readOptions(repo).then(o => {
     if (!o) return;
     local.set('options:' + repo, o);
-    if (project === repo) { options = mergeOptions(o, local.get('pending:' + repo)); drawCats(); }
+    if (project === repo) { options = mergeOptions(o, local.get('pending:' + repo)); drawCats(); drawTickets(); }
   }).catch(() => {});
 }
 async function addProject(repo) {
@@ -112,7 +112,7 @@ function optionsDialog(isNew) {
     try {
       await G.saveFiles(repo, [{ path: 'options.json', text: JSON.stringify(o, null, 2) + '\n' }], 'Update categories');
       local.set('options:' + repo, o); local.del('pending:' + repo);
-      if (project === repo) { options = o; drawCats(); }
+      if (project === repo) { options = o; drawCats(); drawTickets(); }
       closeDialog(); toast('Categories saved.');
     } catch (err) { note.textContent = err.message; btn.disabled = false; }
   } }, boxes.map(([c, b]) => el('div.field', {}, el('label', { htmlFor: b.id }, c.name), b)), note, el('button.main', { type: 'submit' }, 'Save categories'));
@@ -199,39 +199,54 @@ async function addMissing() {
   try { await addProject(draft.project); drawNote(); toast(`${short(draft.project)} is added.`); } catch (e) { fail(e); }
 }
 
+// Waits for a mouse press to finish, so redrawing never swallows the click.
+let pressed = false; const waiting = new Set();
+document.addEventListener('pointerdown', () => { pressed = true; }, true);
+for (const up of ['pointerup', 'pointercancel']) document.addEventListener(up, () => setTimeout(() => { pressed = false; const w = [...waiting]; waiting.clear(); w.forEach(f => f()); }), true);
+const afterPress = f => { if (pressed) waiting.add(f); else f(); };
+
+function learn(c, v) {
+  const old = options[c.id].find(o => o.toLowerCase() === v.toLowerCase());
+  if (old) return old;
+  const p = local.get('pending:' + project, {}); p[c.id] = [...(p[c.id] || []), v]; local.set('pending:' + project, p);
+  options = mergeOptions(options, { [c.id]: [v] });
+  return v;
+}
+// One row of options. Used by notes and tickets.
+function chipRow(c, scope, chosen, set) {
+  const pick = v => {
+    set(chosen.includes(v) ? chosen.filter(x => x !== v) : c.many ? [...chosen, v] : [v]);
+    document.querySelector(`[data-key="${CSS.escape(`${scope}/${c.id}/${v}`)}"]`)?.focus();
+  };
+  return el('div.cat', { role: 'group', 'aria-label': c.name }, el('span.cat-name', {}, c.name), el('div.chips', {},
+    [...new Set([...options[c.id], ...chosen])].map(v => el('button.chip', { type: 'button', 'data-key': `${scope}/${c.id}/${v}`, 'aria-pressed': String(chosen.includes(v)), onclick: () => pick(v) }, v)),
+    el('button.chip.other', { type: 'button', onclick: e => {
+      const box = el('input.chip', { 'aria-label': `Other ${c.name.toLowerCase()}`, maxLength: 40, onblur: () => {
+        const v = box.value.trim().replace(/,/g, ' ');
+        const known = v && learn(c, v);
+        set(!known || chosen.includes(known) ? chosen : c.many ? [...chosen, known] : [known], Boolean(known));
+      }, onkeydown: k => {
+        if (k.key === 'Enter') { k.preventDefault(); box.blur(); } else if (k.key === 'Escape') { box.value = ''; box.blur(); } } });
+      e.currentTarget.replaceWith(box); box.focus();
+    } }, 'Other')));
+}
 function drawCats() {
   if (!draft) return;
-  $('#cats').replaceChildren(...CATS.map(c => {
-    const has = v => c.many ? draft[c.id].includes(v) : draft[c.id] === v;
-    const chosen = c.many ? draft[c.id] : [draft[c.id]].filter(Boolean);
-    const set = v => {
-      if (c.many) draft[c.id] = has(v) ? draft[c.id].filter(x => x !== v) : [...draft[c.id], v];
-      else draft[c.id] = has(v) ? '' : v;
-      touch(); drawCats();
-    };
-    const row = el('div.cat', { role: 'group', 'aria-label': c.name }, el('span.cat-name', {}, c.name), el('div.chips', {},
-      [...new Set([...options[c.id], ...chosen])].map(v => el('button.chip', { type: 'button', 'aria-pressed': String(has(v)), onclick: () => { set(v); refocus(c.id, v); } }, v)),
-      el('button.chip.other', { type: 'button', onclick: e => {
-        const done = () => {
-          const v = box.value.trim().replace(/,/g, ' ');
-          if (v) {
-            const old = options[c.id].find(o => o.toLowerCase() === v.toLowerCase());
-            if (!old) {
-              const p = local.get('pending:' + draft.project, {}); p[c.id] = [...(p[c.id] || []), v]; local.set('pending:' + draft.project, p);
-              options = mergeOptions(options, { [c.id]: [v] });
-            }
-            if (!has(old || v)) return set(old || v);
-          }
-          drawCats();
-        };
-        const box = el('input.chip', { 'aria-label': `Other ${c.name.toLowerCase()}`, maxLength: 40, onblur: done, onkeydown: k => {
-          if (k.key === 'Enter') { k.preventDefault(); box.blur(); } else if (k.key === 'Escape') { box.value = ''; box.blur(); } } });
-        e.currentTarget.replaceWith(box); box.focus();
-      } }, 'Other')));
-    return row;
-  }));
+  $('#cats').replaceChildren(...CATS.map(c => chipRow(c, 'note', [draft[c.id]].flat().filter(Boolean), v => {
+    draft[c.id] = c.many ? v : v[0] || '';
+    touch(); afterPress(drawCats);
+  })));
 }
-const refocus = (id, v) => [...$('#cats').children[CATS.findIndex(c => c.id === id)].querySelectorAll('.chip')].find(b => b.textContent === v)?.focus();
+async function syncOptions(repo) {
+  afterPress(drawCats); // notes offer it straight away
+  const p = local.get('pending:' + repo); if (!p) return;
+  try {
+    const o = mergeOptions(await G.readOptions(repo) || startOptions(), p);
+    await G.saveFiles(repo, [{ path: 'options.json', text: JSON.stringify(o, null, 2) + '\n' }], 'Update categories');
+    local.set('options:' + repo, o);
+    if (JSON.stringify(local.get('pending:' + repo)) === JSON.stringify(p)) local.del('pending:' + repo);
+  } catch { /* goes up with the next note instead */ }
+}
 
 function drawTicketPicker() {
   if (!draft) return;
@@ -384,11 +399,24 @@ const add = el('form', { id: 'add-ticket', onsubmit: async e => {
   const box = $('#new-ticket'), title = box.value.trim(), repo = project;
   if (!title) return;
   if (!repo) return projectDialog();
-  box.value = '';
-  try { const t = await G.addTicket(repo, title, lane); changed(repo, t.n, t); }
-  catch (err) { if (!box.value) box.value = title; fail(err); }
+  const tags = newTags;
+  box.value = ''; newTags = {}; drawNewTags();
+  try { const t = await G.addTicket(repo, title, lane, G.tagLabels(tags)); changed(repo, t.n, t); }
+  catch (err) { if (!box.value) { box.value = title; newTags = tags; drawNewTags(); } fail(err); }
 } }, el('input', { id: 'new-ticket', placeholder: 'New ticket, then Enter', 'aria-label': 'New ticket title', maxLength: 200, autocomplete: 'off', enterKeyHint: 'done' }),
-  el('div.lanes', { role: 'radiogroup', 'aria-label': 'Add new tickets to' }, LANES.map(l => el('label', {}, el('input', { type: 'radio', name: 'lane', value: l.id, checked: l.id === lane, onchange: () => { lane = l.id; $('#new-ticket').focus(); } }), el('span', {}, l.one)))));
+  el('div.lanes', { role: 'radiogroup', 'aria-label': 'Add new tickets to' }, LANES.map(l => el('label', {}, el('input', { type: 'radio', name: 'lane', value: l.id, checked: l.id === lane, onchange: () => { lane = l.id; $('#new-ticket').focus(); } }), el('span', {}, l.one)))),
+  el('details', { id: 'new-tags' }, el('summary', {}, 'Add tags'), el('div')));
+let newTags = {};
+function drawNewTags() {
+  const [head, box] = $('#new-tags').children;
+  if (box.contains(document.activeElement) && document.activeElement.matches('input')) return;
+  head.textContent = Object.values(newTags).flat().join(', ') || 'Add tags';
+  box.replaceChildren(...CATS.map(c => chipRow(c, 'new', newTags[c.id] || [], (v, learned) => {
+    newTags = { ...newTags, [c.id]: v };
+    if (learned) syncOptions(project);
+    afterPress(drawNewTags);
+  })));
+}
 const lists = el('div', { id: 'lists' });
 $('#tickets').append(add, lists);
 
@@ -400,12 +428,20 @@ async function finish(t) {
     toast(`Done: ${t.title}`, 'Undo', async () => { try { changed(t.repo, t.n, await G.patchTicket(t, { state: 'open' })); } catch (e) { fail(e); } });
   } catch (e) { changed(t.repo, t.n, at?.ticket || t); fail(e); }
 }
+// Edits to one ticket go up in order, and only the last answer is shown.
+const edits = new Map();
 async function edit(t, body, now) {
-  changed(t.repo, t.n, { ...t, ...now });
-  try { changed(t.repo, t.n, await G.patchTicket(t, body)); } catch (e) { changed(t.repo, t.n, t); fail(e); }
+  const key = `${t.repo}#${t.n}`, before = edits.get(key);
+  const mine = (async () => { await before?.catch(() => {}); return G.patchTicket(t, body); })();
+  edits.set(key, mine);
+  changed(t.repo, t.n, { ...(tickets.list.find(x => x.n === t.n) || t), ...now });
+  try { const done = await mine; if (edits.get(key) === mine) changed(t.repo, t.n, done); }
+  catch (e) { tickets.fresh.delete(t.n); fail(e); loadTickets(); }
 }
 function drawTickets() {
-  if (lists.contains(document.activeElement) && document.activeElement.matches('textarea')) return drawTicketPicker(); // don't disturb typing
+  if (pressed) return afterPress(drawTickets);
+  drawNewTags();
+  if (lists.contains(document.activeElement) && document.activeElement.matches('textarea, input')) return drawTicketPicker(); // don't disturb typing
   lists.replaceChildren(
     tickets.error ? el('p.hint', {}, tickets.error) : '',
     ...LANES.map(l => {
@@ -414,10 +450,16 @@ function drawTickets() {
         const open = tickets.open === t.n;
         return el('li', {}, el('div.ticket', {},
           el('button.done', { type: 'button', 'aria-label': `Mark done: ${t.title}`, title: 'Mark done', onclick: () => finish(t) }),
-          el('button.ticket-title', { type: 'button', 'aria-expanded': String(open), onclick: () => { tickets.open = open ? null : t.n; drawTickets(); } }, t.title)),
+          el('button.ticket-title', { type: 'button', 'aria-expanded': String(open), onclick: () => { tickets.open = open ? null : t.n; drawTickets(); } }, t.title, el('small', {}, Object.values(t.tags || {}).flat().join(', ')))),
           open && el('div.ticket-more', {},
             el('textarea', { rows: 3, placeholder: 'Details', 'aria-label': 'Details', value: t.body, spellcheck: true, onchange: e => { const v = e.target.value; e.target.blur(); edit(t, { body: v }, { body: v }); } }),
-            el('div.row', {}, LANES.filter(x => x.id !== t.lane).map(x => el('button.quiet', { type: 'button', onclick: () => { const labels = G.laneLabels(t, x.id); edit(t, { labels }, { labels, lane: x.id }); } }, `Move to ${x.one}`)),
+            el('details.tags', { open: tickets.tagging, ontoggle: e => { tickets.tagging = e.target.open; } }, el('summary', {}, 'Edit tags'), CATS.map(c => chipRow(c, 't' + t.n, t.tags?.[c.id] || [], (v, learned) => {
+              const cur = tickets.list.find(x => x.n === t.n) || t, tags = { ...cur.tags, [c.id]: v }, labels = G.withTags(cur, tags);
+              if (learned) syncOptions(t.repo);
+              if (labels.join() === cur.labels.join()) return afterPress(drawTickets);
+              edit(cur, { labels }, { labels, tags });
+            }))),
+            el('div.row', {}, LANES.filter(x => x.id !== t.lane).map(x => el('button.quiet', { type: 'button', onclick: () => { const labels = G.laneLabels(tickets.list.find(y => y.n === t.n) || t, x.id); edit(t, { labels }, { labels, lane: x.id }); } }, `Move to ${x.one}`)),
               el('a', { href: `https://github.com/${t.repo}/issues/${t.n}`, target: '_blank', rel: 'noopener' }, `#${t.n} on GitHub`))));
       })) : el('p.hint', {}, 'None'));
     }));

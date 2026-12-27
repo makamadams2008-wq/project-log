@@ -38,6 +38,22 @@ export async function gh(path, { method = 'GET', body, token = local.get('token'
   throw new GhError(msg, limited ? 429 : r.status);
 }
 
+// Ticket categories are saved as labels such as "tool: Fusion", so GitHub's board shows them too.
+const TAGS = { stage: '6f5bd0', tool: 'f5cb46', type: '1d8a6b', part: 'd98ac0' };
+const isTag = l => Object.keys(TAGS).some(k => l.startsWith(k + ': '));
+export const readTags = labels => Object.fromEntries(Object.keys(TAGS).map(k => [k, labels.filter(l => l.startsWith(k + ': ')).map(l => l.slice(k.length + 2))]));
+export const tagLabels = tags => Object.keys(TAGS).flatMap(k => (tags[k] || []).map(v => `${k}: ${v}`));
+export const withTags = (t, tags) => [...t.labels.filter(l => !isTag(l)), ...tagLabels(tags)];
+async function colorTags(repo, labels) {
+  const made = local.get('made:' + repo, []);
+  for (const name of labels) {
+    if (!isTag(name) || made.includes(name)) continue;
+    try { await gh(`/repos/${repo}/labels`, { method: 'POST', body: { name, color: TAGS[name.split(':')[0]] } }); }
+    catch (e) { if (e.status !== 422) throw e; } // already there
+    made.push(name); local.set('made:' + repo, made);
+  }
+}
+
 const enc = s => s.split('/').map(encodeURIComponent).join('/');
 
 export async function pages(path, max = 10, opts) {
@@ -63,16 +79,20 @@ export const listRepos = opts => pages('/user/repos?affiliation=owner,collaborat
 // ---- tickets (GitHub Issues) ----
 export function toTicket(i, repo) {
   const labels = i.labels.map(l => typeof l === 'string' ? l : l.name);
-  return { n: i.number, title: i.title, body: i.body || '', labels, repo, created: i.created_at,
+  return { n: i.number, title: i.title, body: i.body || '', labels, tags: readTags(labels), repo, created: i.created_at,
     lane: LANES.find(l => labels.includes(l.id))?.id || 'next' };
 }
 export async function listTickets(repo, opts) {
   return (await pages(`/repos/${repo}/issues?state=open`, 5, opts)).filter(i => !i.pull_request).map(i => toTicket(i, repo));
 }
-export const addTicket = async (repo, title, lane) =>
-  toTicket(await gh(`/repos/${repo}/issues`, { method: 'POST', body: { title, labels: [lane], assignees: [local.get('login')].filter(Boolean) } }), repo);
-export const patchTicket = async (t, body) =>
-  toTicket(await gh(`/repos/${t.repo}/issues/${t.n}`, { method: 'PATCH', body }), t.repo);
+export const addTicket = async (repo, title, lane, tags = []) => {
+  await colorTags(repo, tags);
+  return toTicket(await gh(`/repos/${repo}/issues`, { method: 'POST', body: { title, labels: [lane, ...tags], assignees: [local.get('login')].filter(Boolean) } }), repo);
+};
+export const patchTicket = async (t, body) => {
+  if (body.labels) await colorTags(t.repo, body.labels);
+  return toTicket(await gh(`/repos/${t.repo}/issues/${t.n}`, { method: 'PATCH', body }), t.repo);
+};
 export const laneLabels = (t, lane) => [...t.labels.filter(l => !LANES.some(x => x.id === l)), lane];
 
 // ---- files on the project-log branch ----

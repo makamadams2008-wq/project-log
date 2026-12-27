@@ -78,6 +78,12 @@ button:disabled, form[inert] { opacity: .55; }
 .ticket-more { padding: 0 0 14px 34px; }
 .ticket-more textarea { resize: vertical; font-size: 16px; display: block; }
 .ticket-more .row { font-size: 15px; }
+.ticket-title small { display: block; }
+.tags, #new-tags { margin-top: 8px; }
+#tickets summary { cursor: pointer; color: var(--pencil); font-size: 16px; width: fit-content; }
+#tickets .cat { grid-template-columns: 1fr; gap: 4px; border: 0; padding: 8px 0 0; }
+#tickets .cat-name { font-size: 15px; }
+#tickets .chip { font-size: 15px; padding: 2px 9px; }
 .lanes { display: flex; gap: 18px; margin-top: 8px; font-size: 16px; }
 .lanes label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
 .lanes input { accent-color: var(--pencil); margin: 0; width: 16px; height: 16px; }
@@ -136,7 +142,7 @@ dialog form .main { margin-top: 6px; }
   #body { min-height: 8em; }
   #tickets { padding: 10px 18px; }
   [data-view=tickets] #write, body:not([data-view=tickets]) #tickets { display: none; }
-  .chip { padding: 6px 12px; }
+  .chip, #tickets .chip { padding: 6px 12px; }
   .shot { grid-template-columns: 96px 1fr; }
 }
 @media (max-width: 420px) { .cat { grid-template-columns: 1fr; gap: 5px; } }

@@ -1,11 +1,12 @@
 // The room screen. It only ever reads, so its token can be read-only.
 import { local } from './store.js';
-import { gh, listRepos, listTickets, pool, LANES } from './gh.js';
+import { gh, listRepos, listTickets, pool, readTags, LANES } from './gh.js';
 import { el, $ } from './ui.js';
 
 const KEY = 'room-token'; // kept apart from the main app's token
 let list = local.get('room-tickets'), open = null, good = local.get('room-time', 0), ready = false;
 
+const tags = t => Object.values(readTags(t.labels)).flat().join(', ');
 function draw() {
   const many = new Set((list || []).map(t => t.repo)).size > 1;
   $('#board').replaceChildren(...LANES.map(l => {
@@ -15,6 +16,7 @@ function draw() {
       return el('li', {}, el('button', { type: 'button', 'aria-expanded': String(is), onclick: () => { open = is ? null : id; draw(); } },
         el('span.title', {}, t.title), many && el('span.repo', {}, t.repo.split('/')[1]),
         is && el('span.body', {}, t.body.trim() || 'No details.'),
+        is && tags(t) && el('span.repo', {}, tags(t)),
         is && el('span.repo', {}, `#${t.n}, opened ${new Date(t.created).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}`)));
     })));
   }));
