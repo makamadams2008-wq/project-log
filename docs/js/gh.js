@@ -70,7 +70,7 @@ export async function listTickets(repo, opts) {
   return (await pages(`/repos/${repo}/issues?state=open`, 5, opts)).filter(i => !i.pull_request).map(i => toTicket(i, repo));
 }
 export const addTicket = async (repo, title, lane) =>
-  toTicket(await gh(`/repos/${repo}/issues`, { method: 'POST', body: { title, labels: [lane] } }), repo);
+  toTicket(await gh(`/repos/${repo}/issues`, { method: 'POST', body: { title, labels: [lane], assignees: [local.get('login')].filter(Boolean) } }), repo);
 export const patchTicket = async (t, body) =>
   toTicket(await gh(`/repos/${t.repo}/issues/${t.n}`, { method: 'PATCH', body }), t.repo);
 export const laneLabels = (t, lane) => [...t.labels.filter(l => !LANES.some(x => x.id === l)), lane];
