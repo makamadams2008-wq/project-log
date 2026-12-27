@@ -47,8 +47,8 @@ export const withTags = (t, tags) => [...t.labels.filter(l => !isTag(l)), ...tag
 async function colorTags(repo, labels) {
   const made = local.get('made:' + repo, []);
   for (const name of labels) {
-    if (!isTag(name) || made.includes(name)) continue;
-    try { await gh(`/repos/${repo}/labels`, { method: 'POST', body: { name, color: TAGS[name.split(':')[0]] } }); }
+    if ((name !== 'done' && !isTag(name)) || made.includes(name)) continue;
+    try { await gh(`/repos/${repo}/labels`, { method: 'POST', body: { name, color: TAGS[name.split(':')[0]] || '8250df' } }); }
     catch (e) { if (e.status !== 422) throw e; } // already there
     made.push(name); local.set('made:' + repo, made);
   }
@@ -89,11 +89,16 @@ export const addTicket = async (repo, title, lane, tags = []) => {
   await colorTags(repo, tags);
   return toTicket(await gh(`/repos/${repo}/issues`, { method: 'POST', body: { title, labels: [lane, ...tags], assignees: [local.get('login')].filter(Boolean) } }), repo);
 };
-export const patchTicket = async (t, body) => {
+const turns = new Map(); // changes to one ticket go up in order
+export const patchTicket = (t, body) => { const k = `${t.repo}#${t.n}`, p = (turns.get(k) || Promise.resolve()).catch(() => {}).then(() => sendPatch(t, body)); turns.set(k, p); return p; };
+// Finishing swaps "now" or "next" for "done". "problem" stays, so past problems can still be found. Undo puts the old labels back.
+const doneLabels = t => [...t.labels.filter(l => !['now', 'next', 'done'].includes(l)), 'done'];
+const sendPatch = async (t, body) => {
+  if (body.state) body = { ...body, labels: body.state === 'closed' ? doneLabels(t) : t.labels };
   if (body.labels) await colorTags(t.repo, body.labels);
   return toTicket(await gh(`/repos/${t.repo}/issues/${t.n}`, { method: 'PATCH', body }), t.repo);
 };
-export const laneLabels = (t, lane) => [...t.labels.filter(l => !LANES.some(x => x.id === l)), lane];
+export const laneLabels = (t, lane) => [...t.labels.filter(l => l !== 'done' && !LANES.some(x => x.id === l)), lane];
 
 // ---- files on the project-log branch ----
 export function b64(bytes) {

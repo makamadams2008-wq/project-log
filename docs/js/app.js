@@ -422,6 +422,7 @@ $('#tickets').append(add, lists);
 
 async function finish(t) {
   const at = tickets.fresh.get(t.n);
+  edits.delete(`${t.repo}#${t.n}`); // a tag change still on its way up mustn't bring it back
   changed(t.repo, t.n, null);
   try {
     await G.patchTicket(t, { state: 'closed' });
@@ -431,8 +432,7 @@ async function finish(t) {
 // Edits to one ticket go up in order, and only the last answer is shown.
 const edits = new Map();
 async function edit(t, body, now) {
-  const key = `${t.repo}#${t.n}`, before = edits.get(key);
-  const mine = (async () => { await before?.catch(() => {}); return G.patchTicket(t, body); })();
+  const key = `${t.repo}#${t.n}`, mine = G.patchTicket(t, body);
   edits.set(key, mine);
   changed(t.repo, t.n, { ...(tickets.list.find(x => x.n === t.n) || t), ...now });
   try { const done = await mine; if (edits.get(key) === mine) changed(t.repo, t.n, done); }
@@ -543,7 +543,7 @@ function readLink() {
     const d = JSON.parse(new TextDecoder().decode(G.unb64(h.slice(3).replace(/-/g, '+').replace(/_/g, '/'))));
     if (!/^[0-9a-f]{7,64}$/.test(d.sha) || !/^[\w.-]+\/[\w.-]+$/.test(d.repo)) return {};
     const repo = projects().find(p => p.toLowerCase() === d.repo.toLowerCase()) || d.repo;
-    return { repo, note: { title: String(d.title || '').slice(0, 200), commit: { sha: d.sha, title: String(d.title || ''), branch: String(d.branch || ''), files: (Array.isArray(d.files) ? d.files : []).map(String) } } };
+    return { repo, note: { title: String(d.title || '').slice(0, 200), body: String(d.body || '').slice(0, 5000), commit: { sha: d.sha, title: String(d.title || ''), branch: String(d.branch || ''), files: (Array.isArray(d.files) ? d.files : []).map(String) } } };
   } catch { return {}; }
 }
 async function openLink(l) {
