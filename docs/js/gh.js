@@ -1,0 +1,132 @@
+// Everything that talks to GitHub.
+import { local } from './store.js';
+
+export const BRANCH = 'project-log';
+export const LANES = [
+  { id: 'problem', name: 'Problems', one: 'Problem', color: 'c8321e' },
+  { id: 'now', name: 'Now', one: 'Now', color: '2348c7' },
+  { id: 'next', name: 'Next', one: 'Next', color: '7a879c' },
+];
+
+export class GhError extends Error {
+  constructor(message, status) { super(message); this.status = status; }
+}
+
+export async function gh(path, { method = 'GET', body, token = local.get('token'), revalidate = false } = {}) {
+  let r;
+  try {
+    r = await fetch('https://api.github.com' + path, {
+      method,
+      cache: revalidate ? 'no-cache' : 'no-store',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        Authorization: 'Bearer ' + token,
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body && JSON.stringify(body),
+    });
+  } catch { throw new GhError('No connection to GitHub.', 0); }
+  if (r.status === 204) return null;
+  const data = await r.json().catch(() => null);
+  if (r.ok) return data;
+  const limited = (r.status === 403 || r.status === 429) && (r.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(data?.message || ''));
+  const msg = r.status === 401 ? 'GitHub no longer accepts this token. It has probably expired.'
+    : limited ? 'GitHub’s hourly limit was reached. Try again in a while.'
+    : r.status === 403 ? 'The token isn’t allowed to do that. Check its repositories and permissions.'
+    : data?.message || 'GitHub error ' + r.status;
+  throw new GhError(msg, limited ? 429 : r.status);
+}
+
+const enc = s => s.split('/').map(encodeURIComponent).join('/');
+
+export async function pages(path, max = 10, opts) {
+  const out = [];
+  for (let p = 1; p <= max; p++) {
+    const part = await gh(`${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${p}`, opts);
+    out.push(...part);
+    if (part.length < 100) break;
+  }
+  return out;
+}
+
+export async function pool(items, n, fn) {
+  const out = []; let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (i < items.length) { const k = i++; out[k] = await fn(items[k]); }
+  }));
+  return out;
+}
+
+export const listRepos = opts => pages('/user/repos?affiliation=owner,collaborator&sort=pushed', 5, opts);
+
+// ---- tickets (GitHub Issues) ----
+export function toTicket(i, repo) {
+  const labels = i.labels.map(l => typeof l === 'string' ? l : l.name);
+  return { n: i.number, title: i.title, body: i.body || '', labels, repo, created: i.created_at,
+    lane: LANES.find(l => labels.includes(l.id))?.id || 'next' };
+}
+export async function listTickets(repo, opts) {
+  return (await pages(`/repos/${repo}/issues?state=open`, 5, opts)).filter(i => !i.pull_request).map(i => toTicket(i, repo));
+}
+export const addTicket = async (repo, title, lane) =>
+  toTicket(await gh(`/repos/${repo}/issues`, { method: 'POST', body: { title, labels: [lane] } }), repo);
+export const patchTicket = async (t, body) =>
+  toTicket(await gh(`/repos/${t.repo}/issues/${t.n}`, { method: 'PATCH', body }), t.repo);
+export const laneLabels = (t, lane) => [...t.labels.filter(l => !LANES.some(x => x.id === l)), lane];
+
+// ---- files on the project-log branch ----
+export function b64(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+export const unb64 = s => Uint8Array.from(atob(s.replace(/\s/g, '')), c => c.charCodeAt(0));
+export const readBlob = async (repo, sha) => unb64((await gh(`/repos/${repo}/git/blobs/${sha}`)).content);
+
+export async function listFiles(repo) {
+  try { return (await gh(`/repos/${repo}/git/trees/${BRANCH}?recursive=1`)).tree.filter(f => f.type === 'blob'); }
+  catch (e) { if (e.status === 404 || e.status === 409) return []; throw e; }
+}
+
+export async function readOptions(repo) {
+  try {
+    const f = await gh(`/repos/${repo}/contents/options.json?ref=${BRANCH}`);
+    return JSON.parse(new TextDecoder().decode(unb64(f.content)));
+  } catch (e) { if (e.status === 404) return null; throw e; }
+}
+
+// Saves several files as one commit. The branch has its own history, so main is never touched.
+export async function saveFiles(repo, files, message) {
+  const tree = [];
+  for (const f of files) {
+    if (f.bytes) {
+      const b = await gh(`/repos/${repo}/git/blobs`, { method: 'POST', body: { content: b64(f.bytes), encoding: 'base64' } });
+      tree.push({ path: f.path, mode: '100644', type: 'blob', sha: b.sha });
+    } else tree.push({ path: f.path, mode: '100644', type: 'blob', content: f.text });
+  }
+  for (let attempt = 0; ; attempt++) {
+    let head = null;
+    try { head = (await gh(`/repos/${repo}/git/ref/heads/${BRANCH}`)).object.sha; }
+    catch (e) {
+      if (e.status === 409) throw new GhError('This repo is empty. Push a first commit, then save again.', 409);
+      if (e.status !== 404) throw e;
+    }
+    const base = head && (await gh(`/repos/${repo}/git/commits/${head}`)).tree.sha;
+    const t = await gh(`/repos/${repo}/git/trees`, { method: 'POST', body: base ? { base_tree: base, tree } : { tree } });
+    const c = await gh(`/repos/${repo}/git/commits`, { method: 'POST', body: { message, tree: t.sha, parents: head ? [head] : [] } });
+    try {
+      if (head) await gh(`/repos/${repo}/git/refs/heads/${BRANCH}`, { method: 'PATCH', body: { sha: c.sha, force: false } });
+      else await gh(`/repos/${repo}/git/refs`, { method: 'POST', body: { ref: 'refs/heads/' + BRANCH, sha: c.sha } });
+      return;
+    } catch (e) { if (e.status !== 422 || attempt >= 3) throw e; } // another device saved first, so redo on top of it
+  }
+}
+
+export async function makeLabels(repo) {
+  for (const l of LANES) {
+    try { await gh(`/repos/${repo}/labels`, { method: 'POST', body: { name: l.id, color: l.color } }); }
+    catch (e) { if (e.status !== 422) throw e; } // already there
+  }
+}
+export const webFile = (repo, path) => `https://github.com/${repo}/blob/${BRANCH}/${enc(path)}`;

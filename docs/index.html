@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; connect-src 'self' https://api.github.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#14213D">
+<title>Project Log</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="assets/icon-192.png">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="bar">
+  <button type="button" id="project" aria-haspopup="dialog"><span id="project-name">Choose a project</span></button>
+  <nav aria-label="Main">
+    <button type="button" data-view="write">New note</button>
+    <button type="button" data-view="tickets" id="nav-tickets">Tickets</button>
+    <button type="button" data-view="past">Past notes</button>
+  </nav>
+  <button type="button" id="drafts-chip" hidden></button>
+</header>
+<main>
+  <section id="write" aria-label="Note">
+    <form id="note" autocomplete="off">
+      <div id="commit" hidden></div>
+      <input id="title" aria-label="Title" placeholder="Title (optional)" maxlength="200" spellcheck="true">
+      <p id="when"></p>
+      <textarea id="body" aria-label="Note" placeholder="What did you do?" spellcheck="true" rows="8"></textarea>
+      <div id="shots"></div>
+      <label id="add-shot"><input type="file" id="file" accept="image/*" multiple><span>Add a picture</span> <small>or paste a screenshot anywhere</small></label>
+      <div id="cats"></div>
+      <div class="cat"><label class="cat-name" for="ticket">Ticket</label><select id="ticket"></select></div>
+      <div id="save-row"><button type="submit" id="save">Save note</button><span id="save-hint"></span></div>
+    </form>
+  </section>
+  <section id="past" aria-label="Past notes" hidden></section>
+  <aside id="tickets" aria-label="Tickets"></aside>
+</main>
+<section id="connect" hidden></section>
+<dialog id="dialog"></dialog>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
