@@ -1,0 +1,3 @@
+pdfmake.min.js: pdfmake, MIT licence, http://pdfmake.org
+lm-*.otf: Latin Modern fonts by GUST (B. Jackowski, J. M. Nowacki), GUST Font License, http://www.gust.org.pl/projects/e-foundry/latin-modern
+symbols.ttf: a subset of DejaVu Sans, https://dejavu-fonts.github.io/License.html

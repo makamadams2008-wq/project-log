@@ -1,7 +1,7 @@
 // Opens instantly from the saved copy, then refreshes that copy for next time.
-const CACHE = 'project-log-v1';
+const CACHE = 'project-log-v2';
 const FILES = ['./', 'room.html', 'app.css', 'room.css', 'js/app.js', 'js/room.js', 'js/gh.js', 'js/store.js',
-  'js/notes.js', 'js/ui.js', 'manifest.webmanifest', 'assets/hyperlegible.woff2', 'assets/icon-192.png'];
+  'js/notes.js', 'js/ui.js', 'manifest.webmanifest', 'assets/nunito.woff2', 'assets/nunito-ext.woff2', 'assets/streaks.svg', 'assets/icon-192.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
 });

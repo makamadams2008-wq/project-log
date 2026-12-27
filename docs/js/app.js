@@ -438,6 +438,25 @@ async function edit(t, body, now) {
   try { const done = await mine; if (edits.get(key) === mine) changed(t.repo, t.n, done); }
   catch (e) { tickets.fresh.delete(t.n); fail(e); loadTickets(); }
 }
+function editBody(t, change) {
+  const cur = tickets.list.find(x => x.n === t.n) || t, b = G.splitBody(cur.body);
+  change(b);
+  const body = G.joinBody(b);
+  if (body !== cur.body) edit(cur, { body }, { body });
+}
+function subtasks(t) {
+  const key = i => `t${t.n}/task/${i}`;
+  const again = (i, fn) => { editBody(t, fn); document.querySelector(`[data-key="${key(i)}"]`)?.focus(); };
+  return el('div.tasks', {}, el('ul', {}, G.splitBody(t.body).tasks.map((s, i) => el('li', {},
+    el('button.task', { type: 'button', role: 'checkbox', 'aria-checked': String(s.done), 'data-key': key(i), onclick: () => again(i, b => { b.tasks[i].done = !s.done; }) }, el('span', {}, s.text)),
+    el('button.drop', { type: 'button', 'aria-label': `Remove ${s.text}`, title: 'Remove', onclick: () => editBody(t, b => { b.tasks.splice(i, 1); }) }, '×')))),
+    el('input', { 'aria-label': 'New subtask', placeholder: 'Add a subtask, then Enter', maxLength: 200, autocomplete: 'off', enterKeyHint: 'done', 'data-key': key('new'), onkeydown: e => {
+      const v = e.target.value.trim();
+      if (e.key !== 'Enter' || !v) return;
+      e.preventDefault(); e.target.value = ''; e.target.blur();
+      again('new', b => { b.tasks.push({ done: false, text: v }); });
+    } }));
+}
 function drawTickets() {
   if (pressed) return afterPress(drawTickets);
   drawNewTags();
@@ -450,9 +469,10 @@ function drawTickets() {
         const open = tickets.open === t.n;
         return el('li', {}, el('div.ticket', {},
           el('button.done', { type: 'button', 'aria-label': `Mark done: ${t.title}`, title: 'Mark done', onclick: () => finish(t) }),
-          el('button.ticket-title', { type: 'button', 'aria-expanded': String(open), onclick: () => { tickets.open = open ? null : t.n; drawTickets(); } }, t.title, el('small', {}, Object.values(t.tags || {}).flat().join(', ')))),
+          el('button.ticket-title', { type: 'button', 'aria-expanded': String(open), onclick: () => { tickets.open = open ? null : t.n; drawTickets(); } }, t.title, el('small', {}, [G.taskCount(t.body), ...Object.values(t.tags || {}).flat()].filter(Boolean).join(', ')))),
           open && el('div.ticket-more', {},
-            el('textarea', { rows: 3, placeholder: 'Details', 'aria-label': 'Details', value: t.body, spellcheck: true, onchange: e => { const v = e.target.value; e.target.blur(); edit(t, { body: v }, { body: v }); } }),
+            el('textarea', { rows: 3, placeholder: 'Details', 'aria-label': 'Details', value: G.splitBody(t.body).text, spellcheck: true, onchange: e => { const v = e.target.value; e.target.blur(); editBody(t, b => { b.text = v; }); } }),
+            subtasks(t),
             el('details.tags', { open: tickets.tagging, ontoggle: e => { tickets.tagging = e.target.open; } }, el('summary', {}, 'Edit tags'), CATS.map(c => chipRow(c, 't' + t.n, t.tags?.[c.id] || [], (v, learned) => {
               const cur = tickets.list.find(x => x.n === t.n) || t, tags = { ...cur.tags, [c.id]: v }, labels = G.withTags(cur, tags);
               if (learned) syncOptions(t.repo);
@@ -489,6 +509,18 @@ async function showPast() {
     if (past.notes.length) drawPast(); else box.replaceChildren(el('p.hint', {}, e.message), el('button.quiet', { type: 'button', onclick: showPast }, 'Try again'));
   }
 }
+async function exportPdf(btn, notes) {
+  const repo = past.repo, f = past.filter, label = btn.textContent;
+  const filter = [f.q && `“${f.q}”`, ...CATS.map(c => f[c.id]), f.ticket && `ticket #${f.ticket}`].filter(Boolean).join(', ');
+  btn.disabled = true;
+  try {
+    const { makePdf, save } = await import('./pdf.js');
+    const { blob, missing } = await makePdf({ project: short(repo), repo, notes, filter, tickets: await G.allTickets(repo), getPicture: file => loadPicture(repo, file), onStep: t => { btn.textContent = t; } });
+    save(blob, `${short(repo)} documentation${filter ? ' (filtered)' : ''}.pdf`);
+    toast(missing ? `PDF saved, but ${missing} picture${missing > 1 ? 's' : ''} couldn’t be loaded.` : 'PDF saved to your downloads.');
+  } catch (e) { fail(e); }
+  btn.disabled = false; btn.textContent = label;
+}
 function drawPast() {
   const f = past.filter, box = $('#past');
   if (!past.notes.length) return box.replaceChildren(el('p', {}, `No notes in ${short(past.repo)} yet. The first one you save will show up here.`));
@@ -505,7 +537,8 @@ function drawPast() {
     const q = (f.q || '').trim().toLowerCase();
     const hits = past.notes.filter(n => CATS.every(c => !f[c.id] || uses(n, c).includes(f[c.id])) && (!f.ticket || n.ticket === Number(f.ticket)) &&
       (!q || [n.title, n.body, n.commit?.title, ...n.shots.map(s => s.caption)].join('\n').toLowerCase().includes(q)));
-    results.replaceChildren(el('p.hint', {}, `${hits.length} note${hits.length === 1 ? '' : 's'}`), el('ul.notes', {}, hits.map(n => {
+    results.replaceChildren(el('div.count', {}, el('p.hint', {}, `${hits.length} note${hits.length === 1 ? '' : 's'}`),
+      hits.length ? el('button.quiet', { type: 'button', onclick: e => exportPdf(e.currentTarget, hits) }, hits.length === past.notes.length ? 'Make a PDF' : 'Make a PDF of these') : ''), el('ul.notes', {}, hits.map(n => {
       const open = past.open === n.path;
       return el('li', {}, el('button.note-title', { type: 'button', 'aria-expanded': String(open), onclick: () => { past.open = open ? null : n.path; list(); } },
         el('span', {}, n.title), el('small', {}, [nice(n.date), n.type, n.stage, ...n.tool, ...n.part].filter(Boolean).join(', '))), open && full(n));

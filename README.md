@@ -19,7 +19,9 @@ In a terminal, from this folder:
 
     bash laptop/setup.sh "/path/to/your/project"
 
-This adds the dock icon, the Ctrl+Alt+N shortcut and the commit prompt for that project. Run it again with another path for each new project.
+This adds the dock icon, the Ctrl+Alt+N shortcut and the commit prompt for that project. Run it again with another path for each new project. A test notification shows that the prompt works.
+
+The prompt is a small background helper that watches Git's history file, so it works with any app you commit from and never delays a commit.
 
 Then open Project Log from the dock and connect to GitHub. The app gives you a link with the right permissions filled in.
 
@@ -42,11 +44,16 @@ Your projects appear by themselves.
 
 It checks for changes every 30 seconds and shows open tickets from every project.
 
+## Documentation as a PDF
+
+Under **Past notes**, choose **Make a PDF**. It includes a contents page, every note with its pictures, and a table of all tickets. Filter the notes first to make a PDF of just those.
+
 ## Where things are kept
 
 | What | Where |
 | --- | --- |
 | Tickets | GitHub Issues in the project's repo, labelled `problem`, `now` or `next` |
+| Subtasks | A tick list in the ticket's details |
 | Notes | `notes/` on the project's `project-log` branch |
 | Screenshots | `screenshots/` on the same branch |
 | Category options | `options.json` on the same branch |
@@ -58,7 +65,7 @@ Notes have their own branch so that saving one never touches `main` or blocks yo
 
 - **The token expired** (after a year): the app says so. Connect again with a new one. Unfinished notes are kept.
 - **No connection:** the app still opens and keeps your note on the device. Press Save again once you're online.
-- **No prompt after a commit:** check that Do Not Disturb is off, and run `sudo apt install python3-gi`.
+- **No prompt after a commit:** check that Do Not Disturb is off, then run the laptop setup again. `journalctl --user -u project-log` shows what the helper has been doing.
 - **After changing the app's files:** a device shows the new version the second time you open it.
 
-The typeface is Atkinson Hyperlegible Next, under the SIL Open Font License (see `docs/assets`).
+The typeface is Nunito, under the SIL Open Font License (see `docs/assets`).

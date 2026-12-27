@@ -54,6 +54,18 @@ async function colorTags(repo, labels) {
   }
 }
 
+// Subtasks are a tick list at the end of the ticket's details, the way GitHub writes them.
+export function splitBody(body) {
+  const text = [], tasks = [];
+  for (const line of (body || '').split(/\r?\n/)) {
+    const m = /^\s*[-*] \[([ xX])\]\s+(.+)$/.exec(line);
+    if (m) tasks.push({ done: m[1] !== ' ', text: m[2].trim() }); else text.push(line);
+  }
+  return { text: text.join('\n').trim(), tasks };
+}
+export const joinBody = ({ text, tasks }) => [text.trim(), tasks.map(t => `- [${t.done ? 'x' : ' '}] ${t.text}`).join('\n')].filter(Boolean).join('\n\n');
+export const taskCount = body => { const { tasks } = splitBody(body); return tasks.length ? `${tasks.filter(t => t.done).length} of ${tasks.length} subtasks done` : ''; };
+
 const enc = s => s.split('/').map(encodeURIComponent).join('/');
 
 export async function pages(path, max = 10, opts) {
@@ -84,6 +96,9 @@ export function toTicket(i, repo) {
 }
 export async function listTickets(repo, opts) {
   return (await pages(`/repos/${repo}/issues?state=open`, 5, opts)).filter(i => !i.pull_request).map(i => toTicket(i, repo));
+}
+export async function allTickets(repo) { // finished ones too
+  return (await pages(`/repos/${repo}/issues?state=all`)).filter(i => !i.pull_request).map(i => ({ ...toTicket(i, repo), closed: i.closed_at }));
 }
 export const addTicket = async (repo, title, lane, tags = []) => {
   await colorTags(repo, tags);

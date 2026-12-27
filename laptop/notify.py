@@ -11,7 +11,12 @@ def repo_name(remote):
     return f"{m[1]}/{m[2]}" if m else None
 
 
-def link(sha, title, branch, repo, files):
+def description(body):
+    """The commit's description, without the credit lines tools add at the end."""
+    return re.sub(r"(\n*^(co-authored-by|signed-off-by):.*$)+\s*\Z", "", body, flags=re.I | re.M).strip()[:4000]
+
+
+def link(sha, title, branch, repo, files, body):
     names = [f for f in files.split("\n") if f]
     kept, size = [], 0
     for f in names:
@@ -21,12 +26,12 @@ def link(sha, title, branch, repo, files):
         kept.append(f)
     if len(kept) < len(names):
         kept.append(f"and {len(names) - len(kept)} more")
-    data = {"repo": repo, "sha": sha, "title": title[:300], "branch": branch, "files": kept}
+    data = {"repo": repo, "sha": sha, "title": title[:300], "branch": branch, "files": kept, "body": description(body)}
     return "#c=" + base64.urlsafe_b64encode(json.dumps(data, ensure_ascii=False).encode()).decode().rstrip("=")
 
 
 def main():
-    sha, title, branch, remote, files = sys.argv[1:6]
+    sha, title, branch, remote, files, body = sys.argv[1:7]
     repo = repo_name(remote)
     if not repo:
         return
@@ -42,7 +47,7 @@ def main():
         if params[0] != state["id"]:
             return
         if signal == "ActionInvoked":
-            subprocess.Popen([os.path.join(HERE, "open.sh"), link(sha, title, branch, repo, files)], start_new_session=True)
+            subprocess.Popen([os.path.join(HERE, "open.sh"), link(sha, title, branch, repo, files, body)], start_new_session=True)
         if signal in ("ActionInvoked", "NotificationClosed"):
             loop.quit()
 
