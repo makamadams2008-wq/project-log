@@ -50,6 +50,16 @@ It checks for changes every 30 seconds and shows open tickets from every project
 
 The order within a column is kept on each device. Everything else is shared.
 
+## Spelling and grammar
+
+**Check writing** lists likely mistakes under your note. Nothing changes until you pick a fix, and it never suggests rewording. It runs on your device with [Harper](https://writewithharper.com), so your notes aren't sent anywhere. The first use downloads about 8 MB.
+
+The first time you accept a fix, your original wording is kept too. **Put my original back** undoes every fix, and saved notes have **Your original wording** at the bottom.
+
+## Problem timelines
+
+Add a ticket as a **Problem**. When you link a note to it, mark the note **Didn't work**, **Helped** or **Fixed it**. Then open **Past notes > Problem timelines** to see when it was found, each attempt and how it ended. A solved problem can be opened again, and nothing is lost.
+
 ## Documentation as a PDF
 
 Under **Past notes**, choose **Make a PDF**. It includes a contents page, every note with its pictures, and a table of all tickets. Filter the notes first to make a PDF of just those.
@@ -63,6 +73,8 @@ Under **Past notes**, choose **Make a PDF**. It includes a contents page, every 
 | Notes | `notes/` on the project's `project-log` branch |
 | Screenshots | `screenshots/` on the same branch |
 | Category options | `options.json` on the same branch |
+| Words you added to the checker | `words.json` on the same branch |
+| Your wording before fixes | `originals/` on the same branch |
 | Unfinished notes and the token | Only on the device you are using |
 
 Notes have their own branch so that saving one never touches `main` or blocks your next push. Don't merge or delete that branch.
@@ -74,4 +86,4 @@ Notes have their own branch so that saving one never touches `main` or blocks yo
 - **No prompt after a commit:** check that Do Not Disturb is off, then run the laptop setup again. `journalctl --user -u project-log` shows what the helper has been doing.
 - **After changing the app's files:** a device shows the new version the second time you open it.
 
-The typeface is Nunito, under the SIL Open Font License (see `docs/assets`).
+The writing checker is Harper, under the Apache 2.0 licence (see `docs/spell`). The typeface is Nunito, under the SIL Open Font License (see `docs/assets`).

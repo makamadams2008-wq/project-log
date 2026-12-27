@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; connect-src 'self' https://api.github.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src 'self' blob:; connect-src 'self' https://api.github.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#000000">
 <title>Project Log</title>
@@ -31,8 +31,10 @@
       <textarea id="body" aria-label="Note" placeholder="What did you do?" spellcheck="true" rows="8"></textarea>
       <div id="shots"></div>
       <label id="add-shot"><input type="file" id="file" accept="image/*" multiple><span>Add a picture</span> <small>or paste a screenshot anywhere</small></label>
+      <div id="check"></div>
       <div id="cats"></div>
       <div class="cat"><label class="cat-name" for="ticket">Ticket</label><select id="ticket"></select></div>
+      <div id="result" hidden></div>
       <div id="save-row"><button type="submit" id="save">Save note</button><span id="save-hint"></span></div>
     </form>
   </section>

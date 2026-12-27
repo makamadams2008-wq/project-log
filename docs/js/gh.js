@@ -92,7 +92,7 @@ export const listRepos = opts => pages('/user/repos?affiliation=owner,collaborat
 export function toTicket(i, repo) {
   const labels = i.labels.map(l => typeof l === 'string' ? l : l.name);
   return { n: i.number, title: i.title, body: i.body || '', labels, tags: readTags(labels), repo, created: i.created_at,
-    lane: LANES.find(l => labels.includes(l.id))?.id || 'next' };
+    lane: ['now', 'next', 'problem'].find(l => labels.includes(l)) || 'next', problem: labels.includes('problem') }; // a problem you're working on is still a problem
 }
 export async function listTickets(repo, opts) {
   return (await pages(`/repos/${repo}/issues?state=open`, 5, opts)).filter(i => !i.pull_request).map(i => toTicket(i, repo));
@@ -109,11 +109,11 @@ export const patchTicket = (t, body) => { const k = `${t.repo}#${t.n}`, p = (tur
 // Finishing swaps "now" or "next" for "done". "problem" stays, so past problems can still be found. Undo puts the old labels back.
 const doneLabels = t => [...t.labels.filter(l => !['now', 'next', 'done'].includes(l)), 'done'];
 const sendPatch = async (t, body) => {
-  if (body.state) body = { ...body, labels: body.state === 'closed' ? doneLabels(t) : t.labels };
+  if (body.state) body = { ...body, labels: body.state === 'closed' ? doneLabels(t) : t.labels.filter(l => l !== 'done') };
   if (body.labels) await colorTags(t.repo, body.labels);
   return toTicket(await gh(`/repos/${t.repo}/issues/${t.n}`, { method: 'PATCH', body }), t.repo);
 };
-export const laneLabels = (t, lane) => [...t.labels.filter(l => l !== 'done' && !LANES.some(x => x.id === l)), lane];
+export const laneLabels = (t, lane) => [...t.labels.filter(l => !['done', 'now', 'next', lane].includes(l)), lane];
 
 // ---- files on the project-log branch ----
 export function b64(bytes) {
@@ -129,9 +129,13 @@ export async function listFiles(repo) {
   catch (e) { if (e.status === 404 || e.status === 409) return []; throw e; }
 }
 
-export async function readOptions(repo) {
+export async function ticketEvents(repo, n) { // when it was finished or opened again
+  return (await pages(`/repos/${repo}/issues/${n}/events`, 3)).filter(e => e.event === 'closed' || e.event === 'reopened').map(e => ({ at: e.created_at, what: e.event }));
+}
+export const readOptions = repo => readJson(repo, 'options.json');
+export async function readJson(repo, file) {
   try {
-    const f = await gh(`/repos/${repo}/contents/options.json?ref=${BRANCH}`);
+    const f = await gh(`/repos/${repo}/contents/${file}?ref=${BRANCH}`);
     return JSON.parse(new TextDecoder().decode(unb64(f.content)));
   } catch (e) { if (e.status === 404) return null; throw e; }
 }

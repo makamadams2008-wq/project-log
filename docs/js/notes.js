@@ -5,6 +5,8 @@ export const CATS = [
   { id: 'type', name: 'Type', many: false, start: ['New feature', 'Roadblock', 'Test result', 'Reference', 'General progress'] },
   { id: 'part', name: 'Part', many: true, start: [] },
 ];
+export const RESULTS = [{ id: 'tried', name: 'Didn’t work' }, { id: 'helped', name: 'Helped' }, { id: 'fixed', name: 'Fixed it' }];
+export const resultName = id => RESULTS.find(r => r.id === id)?.name || '';
 export const startOptions = () => Object.fromEntries(CATS.map(c => [c.id, [...c.start]]));
 export function mergeOptions(base, extra) {
   const out = {};
@@ -33,9 +35,9 @@ const plain = s => s.replace(/\s+/g, ' ').replace(/([\\`*_[\]<>])/g, '\\$1');
 // Fields are JSON values, which are also valid YAML.
 export function toMarkdown(n) {
   const f = { title: titleFor(n), date: n.date, author: n.author, project: n.project,
-    stage: n.stage || null, tool: n.tool, type: n.type || null, part: n.part, ticket: n.ticket || null,
+    stage: n.stage || null, tool: n.tool, type: n.type || null, part: n.part, ticket: n.ticket || null, result: n.result || null,
     commit: n.commit?.sha || null, commit_title: n.commit?.title || null, branch: n.commit?.branch || null,
-    changed_files: n.commit?.files || [], screenshots: n.shots.map(s => ({ file: s.file, caption: s.caption, tool: s.tool || null })) };
+    changed_files: n.commit?.files || [], screenshots: n.shots.map(s => ({ file: s.file, caption: s.caption, tool: s.tool || null })), ...(n.originalFile ? { original: n.originalFile } : {}) };
   let out = '---\n' + Object.entries(f).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join('\n') + '\n---\n\n' + n.body.replace(/\s+$/, '') + '\n';
   if (n.shots.length) out += `\n${MARK}\n\n## Screenshots\n` + n.shots.map(s =>
     `\n![${plain(s.caption || 'Screenshot')}](../screenshots/${s.file})\n\n${plain([s.caption, s.tool && `(${s.tool})`].filter(Boolean).join(' '))}\n`).join('');
@@ -52,7 +54,7 @@ export function fromMarkdown(text, path) {
   const list = v => Array.isArray(v) ? v : v ? [String(v)] : [];
   const rest = text.slice(m?.[0].length || 0), cut = rest.lastIndexOf('\n' + MARK);
   return { path, title: String(f.title || path), date: String(f.date || ''), author: f.author || '', project: f.project || '',
-    stage: f.stage || '', tool: list(f.tool), type: f.type || '', part: list(f.part), ticket: f.ticket || null,
+    stage: f.stage || '', tool: list(f.tool), type: f.type || '', part: list(f.part), ticket: f.ticket || null, result: f.result || '', originalFile: f.original || '',
     commit: f.commit ? { sha: String(f.commit), title: f.commit_title || '', branch: f.branch || '', files: list(f.changed_files) } : null,
     shots: list(f.screenshots).filter(s => s && s.file), body: (cut >= 0 ? rest.slice(0, cut) : rest).trim() };
 }

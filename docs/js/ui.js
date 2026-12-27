@@ -9,7 +9,7 @@ export function el(tag, props = {}, ...kids) {
     else if (k in n && k !== 'list') n[k] = v;
     else n.setAttribute(k, v === true ? '' : v);
   }
-  n.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+  n.append(...kids.flat(Infinity).filter(k => k !== null && k !== undefined && k !== false));
   return n;
 }
 export const $ = s => document.querySelector(s);

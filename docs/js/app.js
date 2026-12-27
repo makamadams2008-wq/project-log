@@ -1,6 +1,6 @@
 import { local, drafts, blobs, wipe } from './store.js';
 import * as G from './gh.js';
-import { CATS, startOptions, mergeOptions, localStamp, slug, titleFor, toMarkdown, fromMarkdown } from './notes.js';
+import { CATS, RESULTS, resultName, startOptions, mergeOptions, localStamp, slug, titleFor, toMarkdown, fromMarkdown } from './notes.js';
 import { el, $, toast } from './ui.js';
 
 const LANES = G.LANES;
@@ -171,7 +171,7 @@ function touch() { clearTimeout(saveTimer); saveTimer = setTimeout(keep, 300); }
 
 async function newNote(given = {}, repo = project) {
   if (draft) await keep();
-  draft = { id: uid(), project: repo, date: localStamp(new Date()), title: '', body: '', stage: '', type: '', tool: [], part: [], ticket: null, commit: null, shots: [], ...given };
+  draft = { id: uid(), project: repo, date: localStamp(new Date()), title: '', body: '', stage: '', type: '', tool: [], part: [], ticket: null, result: '', commit: null, shots: [], ...given };
   if (draft.commit) await keep();
   drawNote(); drawDraftChip();
 }
@@ -193,6 +193,8 @@ function drawNote() {
     c.files.length ? el('details', {}, el('summary', {}, `${c.files.length} changed file${c.files.length > 1 ? 's' : ''}`), el('ul', {}, c.files.map(f => el('li', {}, f)))) : '',
     known ? '' : el('button', { type: 'button', onclick: addMissing }, `Add ${short(draft.project)} to your projects`));
   drawShots(); drawCats(); drawTicketPicker(); grow();
+  if (fixes.for !== draft.id) Object.assign(fixes, { for: draft.id, list: null, skip: new Set() });
+  drawCheck();
 }
 async function addMissing() {
   toast(`Adding ${short(draft.project)}…`);
@@ -257,7 +259,78 @@ function drawTicketPicker() {
   }));
   if (draft.ticket && !list.some(t => t.n === draft.ticket)) s.append(el('option', { value: draft.ticket }, `#${draft.ticket}`));
   s.value = draft.ticket || '';
+  drawResult();
 }
+function drawResult() { // only for notes about a problem
+  const t = tickets.list.find(x => x.n === draft.ticket), box = $('#result');
+  box.hidden = !draft.ticket || !(t ? t.problem : draft.result);
+  if (box.hidden) return;
+  box.replaceChildren(el('div.cat', { role: 'group', 'aria-label': 'How did it go?' }, el('span.cat-name', {}, 'Result'), el('div.chips', {}, RESULTS.map(x =>
+    el(`button.chip.${x.id}`, { type: 'button', 'aria-pressed': String(draft.result === x.id), 'data-key': 'result/' + x.id, onclick: () => { draft.result = draft.result === x.id ? '' : x.id; touch(); drawResult(); document.querySelector(`[data-key="result/${x.id}"]`).focus(); } }, x.name)))));
+}
+
+// ---------- spelling and grammar ----------
+const fixes = { for: null, list: null, skip: new Set(), busy: false };
+let checkTimer;
+const parts = d => [{ id: 'title', name: 'Title', get: () => d.title, set: v => { d.title = v; } }, { id: 'body', name: '', get: () => d.body, set: v => { d.body = v; } },
+  ...d.shots.map(s => ({ id: s.id, name: 'Caption', get: () => s.caption, set: v => { s.caption = v; } }))];
+async function runCheck() {
+  const d = draft;
+  clearTimeout(checkTimer);
+  if (!fixes.list) { fixes.busy = true; drawCheck(); }
+  try {
+    const { check } = await import('./check.js');
+    if (!local.get('words:' + d.project)) local.set('words:' + d.project, (d.project && local.get('token') && await G.readJson(d.project, 'words.json').catch(() => null)) || []);
+    const words = [...local.get('words:' + d.project, []), ...Object.values(options).flat(), short(d.project || '')], found = [];
+    for (const p of parts(d)) for (const f of await check(p.get(), words)) if (!fixes.skip.has(f.kind + f.word)) found.push({ ...f, part: p, text: p.get() });
+    if (draft !== d) return;
+    fixes.list = found;
+  } catch (e) { fail(e); }
+  fixes.busy = false; drawCheck();
+}
+function applyFix(f, to) {
+  const p = f.part;
+  if (p.get() !== f.text) return runCheck(); // the text has moved on
+  draft.original ||= { title: draft.title, body: draft.body, captions: Object.fromEntries(draft.shots.map(s => [s.id, s.caption])) };
+  const box = { title: $('#title'), body: $('#body') }[p.id];
+  let end = f.end, start = f.start;
+  if (!to && f.text[end] === ' ') end++;
+  if (box && matchMedia('(pointer: fine)').matches) { // typed in, so Ctrl+Z works
+    box.focus(); box.setSelectionRange(start, end);
+    if (!document.execCommand(to ? 'insertText' : 'delete', false, to)) box.setRangeText(to, start, end, 'end');
+    p.set(box.value);
+  } else { p.set(f.text.slice(0, start) + to + f.text.slice(end)); if (box) box.value = p.get(); else drawShots(); }
+  grow(); touch(); runCheck().then(() => $('#check .fix button')?.focus());
+}
+async function addWord(word) {
+  const repo = draft.project;
+  local.set('words:' + repo, [...new Set([...local.get('words:' + repo, []), word])]);
+  runCheck();
+  if (!repo) return;
+  try {
+    const all = [...new Set([...(await G.readJson(repo, 'words.json') || []), ...local.get('words:' + repo, [])])].sort();
+    await G.saveFiles(repo, [{ path: 'words.json', text: JSON.stringify(all, null, 2) + '\n' }], 'Add a word');
+  } catch { /* still remembered on this device */ }
+}
+function drawCheck() {
+  const box = $('#check'), l = fixes.list, o = draft.original;
+  const around = f => { const a = f.text.slice(Math.max(0, f.start - 28), f.start), b = f.text.slice(f.end, f.end + 28);
+    return el('p', {}, (f.start > 28 ? '…' : '') + a.replace(/^\S*\s/, m => f.start > 28 ? '' : m), el('mark', {}, f.word), b + (f.end + 28 < f.text.length ? '…' : '')); };
+  box.replaceChildren(
+    el('div.row', {}, el('button.pill', { type: 'button', disabled: fixes.busy, onclick: runCheck }, fixes.busy ? 'Checking…' : 'Check writing'),
+      l && el('span.hint', { role: 'status' }, l.length ? `${l.length} to look at` : 'No mistakes found.'),
+      l && l.length > 0 && el('button.quiet', { type: 'button', onclick: () => { fixes.list = null; drawCheck(); } }, 'Hide'),
+      o && el('button.quiet', { type: 'button', onclick: () => {
+        draft.title = o.title; draft.body = o.body; for (const s of draft.shots) if (s.id in o.captions) s.caption = o.captions[s.id];
+        delete draft.original; fixes.list = null; touch(); drawNote();
+      } }, 'Put my original back')),
+    l && l.length ? el('ul.fixes', {}, l.map(f => el('li.fix', {}, el('div', {}, f.part.name && el('small', {}, f.part.name), around(f), el('small', {}, f.message.replace(/`/g, '“').replace(/“([^“]*)“/g, '“$1”'))),
+      el('div.chips', {}, f.fixes.map(t => el('button.chip', { type: 'button', onclick: () => applyFix(f, t) }, t || 'Remove it')),
+        el('button.quiet', { type: 'button', onclick: () => { fixes.skip.add(f.kind + f.word); fixes.list = fixes.list.filter(x => x.kind + x.word !== f.kind + f.word); drawCheck(); } }, 'Leave it'),
+        f.kind === 'Spelling' && el('button.quiet', { type: 'button', onclick: () => addWord(f.word) }, 'Add to my words'))))) : '');
+}
+// While the list is open it keeps up with your typing.
+function recheck() { if (!fixes.list) return; clearTimeout(checkTimer); checkTimer = setTimeout(runCheck, 700); }
 
 // ---------- pictures ----------
 const urls = new Map();
@@ -326,6 +399,10 @@ async function saveNote() {
       s.file = `${base}-${s.id.slice(0, 6)}.${ext}`;
       files.push({ path: 'screenshots/' + s.file, bytes: new Uint8Array(await s.blob.arrayBuffer()) });
     }
+    if (d.original && !d.originalFile) {
+      d.originalFile = `originals/${base}.txt`;
+      files.push({ path: d.originalFile, text: [d.original.title, d.original.body, ...Object.values(d.original.captions).filter(Boolean).map(c => 'Caption: ' + c)].filter(Boolean).join('\n\n') + '\n' });
+    }
     files.push({ path: d.path, text: toMarkdown({ ...d, author: d.author || local.get('author', '') }) });
     const pending = local.get('pending:' + repo);
     if (pending) {
@@ -340,7 +417,8 @@ async function saveNote() {
     for (const s of d.shots) if (urls.has(s.id)) { URL.revokeObjectURL(urls.get(s.id)); urls.delete(s.id); }
     draft = null; saving = false;
     await newNote();
-    toast(`Saved to ${short(repo)}.`, 'View notes', () => show('past'));
+    const solved = d.result === 'fixed' && repo === project && tickets.list.find(t => t.n === d.ticket);
+    if (solved) toast('Saved. Is this problem finished?', 'Mark it done', () => finish(solved)); else toast(`Saved to ${short(repo)}.`, 'View notes', () => { past.mode = 'notes'; show('past'); });
   } catch (e) {
     saving = false; await keep(); console.warn(e);
     toast(`Not saved to GitHub yet. ${e.message} Your note is kept on this device.`, e.status === 401 ? 'Connect again' : 'Try again', e.status === 401 ? showConnect : saveNote);
@@ -472,7 +550,7 @@ function drop(n, to, before) {
   local.set('order:' + project, groups.flat());
   if (t.lane === to) return drawTickets();
   const labels = G.laneLabels(t, to);
-  edit(t, { labels }, { labels, lane: to });
+  edit(t, { labels }, { labels, lane: to, problem: labels.includes('problem') });
 }
 // Dragging, by mouse or by holding a finger on a ticket. "Move to" does the same from the keyboard.
 let drag = null, justDragged = false;
@@ -525,7 +603,10 @@ lists.addEventListener('click', e => { if (justDragged) { e.stopPropagation(); e
 function drawTickets() {
   if (pressed) return afterPress(drawTickets);
   drawNewTags();
-  if (lists.contains(document.activeElement) && document.activeElement.matches('textarea, input')) return drawTicketPicker(); // don't disturb typing
+  const typing = lists.contains(document.activeElement) && document.activeElement.matches('textarea, input') && document.activeElement, sub = typing && typing.dataset.key;
+  if (typing && !sub) { behind = true; return drawTicketPicker(); } // don't disturb typing, catch up afterwards
+  behind = false;
+  const half = Object.fromEntries([...lists.querySelectorAll('input[data-key]')].map(i => [i.dataset.key, i.value])); // half-typed subtasks
   lists.replaceChildren(
     tickets.error ? el('p.hint', {}, tickets.error) : '',
     ...LANES.map(l => {
@@ -544,18 +625,24 @@ function drawTickets() {
               if (labels.join() === cur.labels.join()) return afterPress(drawTickets);
               edit(cur, { labels }, { labels, tags });
             }))),
-            el('div.row', {}, LANES.filter(x => x.id !== t.lane).map(x => el('button.quiet', { type: 'button', onclick: () => { const labels = G.laneLabels(tickets.list.find(y => y.n === t.n) || t, x.id); edit(t, { labels }, { labels, lane: x.id }); } }, `Move to ${x.one}`)),
+            el('div.row', {}, LANES.filter(x => x.id !== t.lane).map(x => el('button.quiet', { type: 'button', onclick: () => { const labels = G.laneLabels(tickets.list.find(y => y.n === t.n) || t, x.id); edit(t, { labels }, { labels, lane: x.id, problem: labels.includes('problem') }); } }, `Move to ${x.one}`)),
+              t.problem && el('button.quiet', { type: 'button', onclick: () => { Object.assign(past, { mode: 'problems', problem: t.n }); show('past'); } }, 'Timeline'),
+              t.problem && t.lane !== 'problem' && el('button.quiet', { type: 'button', onclick: () => { const labels = t.labels.filter(l => l !== 'problem'); edit(t, { labels }, { labels, problem: false }); } }, 'Not a problem'),
               el('a', { href: `https://github.com/${t.repo}/issues/${t.n}`, target: '_blank', rel: 'noopener' }, `#${t.n} on GitHub`))));
       })) : el('p.hint', {}, 'None'));
     }));
+  for (const [k, v] of Object.entries(half)) { const i = lists.querySelector(`[data-key="${k}"]`); if (i) i.value = v; }
+  if (sub) lists.querySelector(`[data-key="${sub}"]`)?.focus();
   drawTicketPicker();
 }
+let behind = false;
+lists.addEventListener('focusout', () => setTimeout(() => { if (behind) drawTickets(); }));
 
 // ---------- past notes ----------
-const past = { repo: null, notes: [], open: null, filter: {} };
+const past = { repo: null, notes: [], open: null, filter: {}, mode: 'notes', problem: null, tickets: [] };
 async function showPast() {
   const repo = project, box = $('#past');
-  if (past.repo !== repo) Object.assign(past, { repo, notes: [], open: null, filter: {} });
+  if (past.repo !== repo) Object.assign(past, { repo, notes: [], open: null, filter: {}, problem: past.problem && tickets.list.some(t => t.n === past.problem) ? past.problem : null, tickets: [] });
   if (!repo) return box.replaceChildren(el('p', {}, 'Choose a project to see its notes.'));
   if (!past.notes.length) box.replaceChildren(el('p.hint', {}, 'Loading notes…'));
   try {
@@ -568,12 +655,65 @@ async function showPast() {
     });
     if (past.repo !== repo) return;
     past.notes = notes.sort((a, b) => b.path.localeCompare(a.path));
-    drawPast();
+    if (past.mode === 'problems') past.tickets = await G.allTickets(repo);
+    if (past.repo === repo) drawPast();
   } catch (e) {
     if (past.repo !== repo) return;
     if (past.notes.length) drawPast(); else box.replaceChildren(el('p.hint', {}, e.message), el('button.quiet', { type: 'button', onclick: showPast }, 'Try again'));
   }
 }
+const pictures = (repo, n) => n.shots.map(s => {
+  const img = el('img', { alt: s.caption || 'Screenshot' });
+  loadPicture(repo, s.file).then(b => { const u = URL.createObjectURL(b); img.onload = () => URL.revokeObjectURL(u); img.src = u; }).catch(() => { img.alt = 'This picture couldn’t be loaded.'; });
+  return el('figure', {}, img, (s.caption || s.tool) && el('figcaption', {}, [s.caption, s.tool && `(${s.tool})`].filter(Boolean).join(' ')));
+});
+function original(repo, n) {
+  const text = el('p.text', {}, 'Loading…');
+  return el('details', { ontoggle: async e => {
+    if (!e.target.open || text.dataset.ready) return;
+    try { const f = tree.files.find(x => x.path === n.originalFile); text.textContent = new TextDecoder().decode(await G.readBlob(repo, f.sha)).trim(); text.dataset.ready = 1; } catch { text.textContent = 'Your original couldn’t be loaded.'; }
+  } }, el('summary', {}, 'Your original wording'), text);
+}
+
+// ---------- problem timelines ----------
+const modes = () => el('div.seg', { role: 'group', 'aria-label': 'Show' }, [['notes', 'Notes'], ['problems', 'Problem timelines']].map(([id, name]) =>
+  el('button', { type: 'button', 'aria-pressed': String(past.mode === id), onclick: () => { past.mode = id; showPast(); } }, name)));
+const day = iso => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+function drawProblems() {
+  const box = $('#past'), repo = past.repo, about = n => past.notes.filter(x => x.ticket === n);
+  const list = past.tickets.filter(t => t.problem || about(t.n).some(x => x.result)).sort((a, b) => Boolean(a.closed) - Boolean(b.closed) || b.n - a.n);
+  if (!list.length) return box.replaceChildren(modes(), el('p', {}, 'No problems yet. Add a ticket as a Problem, then link notes to it as you try things.'));
+  box.replaceChildren(modes(), el('ul.notes', {}, list.map(t => {
+    const open = past.problem === t.n, tries = about(t.n).filter(x => x.result).length;
+    return el('li', {}, el('button.note-title', { type: 'button', 'aria-expanded': String(open), onclick: () => { past.problem = open ? null : t.n; drawProblems(); } },
+      el('span', {}, t.title), el('small', {}, [t.closed ? `Solved ${day(t.closed)}` : 'Still open', `${tries} attempt${tries === 1 ? '' : 's'}`].join(', '))), open && timeline(repo, t, about(t.n)));
+  })));
+}
+function timeline(repo, t, notes) {
+  const line = el('ol.timeline');
+  const fill = events => {
+    const first = [t.created, ...notes.map(n => n.date)].sort((a, b) => new Date(a) - new Date(b))[0];
+    const about = G.splitBody(t.body).text;
+    const steps = [
+      ...notes.map(n => ({ at: n.date, kind: n.result || 'note', head: n.result ? resultName(n.result) : 'Note', body: [el('strong', {}, n.title), n.body && el('p.text', {}, n.body), pictures(repo, n),
+        n.commit && el('p', {}, el('a', { href: `https://github.com/${repo}/commit/${encodeURIComponent(n.commit.sha)}`, target: '_blank', rel: 'noopener' }, `Commit ${n.commit.sha.slice(0, 7)}`), ` ${n.commit.title}`)] })),
+      ...events.map(e => ({ at: e.at, kind: e.what, head: e.what === 'closed' ? 'Marked done' : 'Opened again', body: [] })),
+    ].sort((a, b) => new Date(a.at) - new Date(b.at));
+    const fix = notes.filter(n => n.result === 'fixed').sort((a, b) => new Date(b.date) - new Date(a.date))[0];
+    line.replaceChildren(...[{ at: first, kind: 'found', head: 'First found', body: [about && el('p.text', {}, about)] }, ...steps].map(x =>
+      el('li.' + x.kind, {}, el('div.step', {}, el('b', {}, x.head), el('small', {}, nice(x.at))), x.body)),
+    el(t.closed ? 'li.outcome.fixed' : 'li.outcome', {}, el('div.step', {}, el('b', {}, t.closed ? 'Solved' : 'Still open'), t.closed && el('small', {}, nice(t.closed))),
+      t.closed && fix && el('p', {}, `What fixed it: ${fix.title}`),
+      t.closed && el('button.quiet', { type: 'button', onclick: async e => {
+        e.currentTarget.disabled = true;
+        try { const back = await G.patchTicket(t, { state: 'open' }); changed(repo, t.n, back); await showPast(); toast('Opened again. It’s back under Problems.'); } catch (err) { fail(err); drawProblems(); }
+      } }, 'It came back, open it again')));
+  };
+  fill([]);
+  G.ticketEvents(repo, t.n).then(fill).catch(() => {});
+  return line;
+}
+
 async function exportPdf(btn, notes) {
   const repo = past.repo, f = past.filter, label = btn.textContent;
   const filter = [f.q && `“${f.q}”`, ...CATS.map(c => f[c.id]), f.ticket && `ticket #${f.ticket}`].filter(Boolean).join(', ');
@@ -587,8 +727,9 @@ async function exportPdf(btn, notes) {
   btn.disabled = false; btn.textContent = label;
 }
 function drawPast() {
+  if (past.mode === 'problems') return drawProblems();
   const f = past.filter, box = $('#past');
-  if (!past.notes.length) return box.replaceChildren(el('p', {}, `No notes in ${short(past.repo)} yet. The first one you save will show up here.`));
+  if (!past.notes.length) return box.replaceChildren(modes(), el('p', {}, `No notes in ${short(past.repo)} yet. The first one you save will show up here.`));
   const uses = (n, c) => c.many ? n[c.id] : [n[c.id]].filter(Boolean);
   const results = el('div'), search = el('input', { type: 'search', placeholder: 'Search notes', 'aria-label': 'Search notes', value: f.q || '', oninput: () => { f.q = search.value; list(); } });
   const count = {};
@@ -611,17 +752,16 @@ function drawPast() {
   }
   function full(n) {
     const repo = past.repo;
-    return el('article', {}, el('p.text', {}, n.body || 'No text.'),
-      n.shots.map(s => { const img = el('img', { alt: s.caption || 'Screenshot' }); loadPicture(repo, s.file).then(b => { const u = URL.createObjectURL(b); img.onload = () => URL.revokeObjectURL(u); img.src = u; }).catch(() => { img.alt = 'This picture couldn’t be loaded.'; });
-        return el('figure', {}, img, (s.caption || s.tool) && el('figcaption', {}, [s.caption, s.tool && `(${s.tool})`].filter(Boolean).join(' '))); }),
+    return el('article', {}, el('p.text', {}, n.body || 'No text.'), pictures(repo, n),
       n.commit && el('p', {}, el('a', { href: `https://github.com/${repo}/commit/${encodeURIComponent(n.commit.sha)}`, target: '_blank', rel: 'noopener' }, `Commit ${n.commit.sha.slice(0, 7)}`), ` ${n.commit.title}`,
         n.commit.files.length ? el('details', {}, el('summary', {}, `${n.commit.files.length} changed file${n.commit.files.length > 1 ? 's' : ''}`), el('ul', {}, n.commit.files.map(x => el('li', {}, x)))) : ''),
-      n.ticket && el('p', {}, el('a', { href: `https://github.com/${repo}/issues/${Number(n.ticket)}`, target: '_blank', rel: 'noopener' }, `Ticket #${n.ticket}`), ` ${tickets.list.find(t => t.n === n.ticket)?.title || ''}`),
+      n.ticket && el('p', {}, el('a', { href: `https://github.com/${repo}/issues/${Number(n.ticket)}`, target: '_blank', rel: 'noopener' }, `Ticket #${n.ticket}`), ` ${tickets.list.find(t => t.n === n.ticket)?.title || ''}${n.result ? ` (${resultName(n.result).toLowerCase()})` : ''}`),
+      n.originalFile && original(repo, n),
       el('div.row', {}, el('button.quiet', { type: 'button', onclick: async () => { await newNote({ ...structuredClone(n), shots: n.shots.map(s => ({ ...s, tool: s.tool || '', id: uid() })) }, repo); show('write'); $('#body').focus(); } }, 'Edit'),
         el('a', { href: G.webFile(repo, n.path), target: '_blank', rel: 'noopener' }, 'Open on GitHub')));
   }
   list();
-  box.replaceChildren(el('div.filters', {}, search, picks), results);
+  box.replaceChildren(modes(), el('div.filters', {}, search, picks), results);
 }
 
 // ---------- getting around ----------
@@ -651,10 +791,10 @@ async function openLink(l) {
   show(l?.view || 'write'); if (local.get('token') && !l?.view) $('#body').focus();
 }
 
-$('#title').addEventListener('input', e => { draft.title = e.target.value; touch(); });
+$('#title').addEventListener('input', e => { draft.title = e.target.value; touch(); recheck(); });
 $('#title').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); $('#body').focus(); } });
-$('#body').addEventListener('input', e => { draft.body = e.target.value; grow(); touch(); });
-$('#ticket').addEventListener('change', e => { draft.ticket = Number(e.target.value) || null; touch(); });
+$('#body').addEventListener('input', e => { draft.body = e.target.value; grow(); touch(); recheck(); });
+$('#ticket').addEventListener('change', e => { draft.ticket = Number(e.target.value) || null; if (!tickets.list.find(t => t.n === draft.ticket)?.problem) draft.result = ''; touch(); drawResult(); });
 $('#note').addEventListener('submit', e => { e.preventDefault(); saveNote(); });
 $('#file').addEventListener('change', async e => { const f = [...e.target.files]; e.target.value = ''; await addPictures(f); });
 $('#project').addEventListener('click', projectDialog);

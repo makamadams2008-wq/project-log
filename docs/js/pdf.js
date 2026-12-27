@@ -1,6 +1,7 @@
 // Turns notes into a PDF with the look of a LaTeX article. It arranges your words and never changes them.
 import { el } from './ui.js';
 import { taskCount } from './gh.js';
+import { resultName } from './notes.js';
 
 // Characters each font can draw, worked out from the font files.
 const LATIN = /^[\u0020-\u007e\u00a0-\u0137\u0139-\u0148\u014a-\u0165\u0168-\u017f\u018e\u0192\u01a0-\u01a1\u01af-\u01b0\u01cd-\u01d4\u01d7-\u01dd\u01e6-\u01e7\u01ea-\u01eb\u01f0\u01f4-\u01f5\u01fa-\u0201\u0204-\u0205\u0208-\u0209\u020c-\u020d\u0210-\u0211\u0214-\u0215\u0218-\u021b\u0237\u0258-\u0259\u02be-\u02bf\u02c6-\u02c7\u02d8-\u02dd\u0300-\u0304\u0306-\u030c\u030f\u0311\u0323\u0326\u032e-\u0332\u0391-\u03a1\u03a3-\u03a9\u0e3f\u1e0c-\u1e0f\u1e24-\u1e27\u1e2a-\u1e2b\u1e2e-\u1e2f\u1e36-\u1e39\u1e42-\u1e47\u1e58-\u1e5d\u1e62-\u1e63\u1e6c-\u1e6f\u1e80-\u1e85\u1e92-\u1e93\u1e97\u1ea0-\u1ef9\u2010-\u2011\u2013-\u2014\u2016\u2018-\u201a\u201c-\u201e\u2020-\u2022\u2026\u2030-\u2031\u2039-\u203b\u203d\u203f-\u2040\u2044-\u2046\u2052\u2054\u20a1\u20a4\u20a6\u20a9\u20ab-\u20ac\u20b1\u2103\u2116-\u2117\u211e\u2120\u2122\u2126-\u2127\u212e\u2190-\u2193\u2212\u2215\u2217\u221a\u221e\u2222\u2300\u2329-\u232a\u2422-\u2423\u25e6\u266a\u26ad-\u26ae\u27e6-\u27e7\ue803\uea00-\uea11\uea14-\uea1f\uea25-\uea36\uea38-\uea46\ueb02-\ueb04\ueb08-\ueb0a\ueb0d\ueb0f-\ueb12\ueb15-\ueb17\ueb19\ueb1e-\ueb1f\ueb28-\ueb2b\ueb2e-\ueb32\ueb35-\ueb36\ueb3a-\ueb3b\ueb40\ueb43\ueb48-\ueb49\ueb4c-\ueb4d\ueb50-\ueb57\ueb5a\ueb61\ueb63-\ueb67\ueb6b\ueb6e-\ueb6f\ueb7e\uec00-\uec01\uec06-\uec0e\uec10-\uec11\uf638-\uf641\uf643-\uf64c\uf6be\uf6dc\uf6de\uf724\uf730-\uf739\uf7a2\ufb00-\ufb04]$/;
@@ -79,7 +80,7 @@ export async function makePdf({ project, repo, notes, tickets, filter, getPictur
       } catch { missing++; body.push({ stack: [T('This picture couldn’t be loaded.', { alignment: 'center', italics: true }), caption], margin: [0, 8, 0, 10] }); }
     }
     const refs = [];
-    if (n.ticket) refs.push({ text: ['Ticket: ', link(`#${n.ticket}`, `https://github.com/${repo}/issues/${n.ticket}`), ...runs(titles.has(n.ticket) ? ` ${titles.get(n.ticket)}` : '')], style: 'ref' });
+    if (n.ticket) refs.push({ text: ['Ticket: ', link(`#${n.ticket}`, `https://github.com/${repo}/issues/${n.ticket}`), ...runs(titles.has(n.ticket) ? ` ${titles.get(n.ticket)}` : ''), ...runs(n.result ? ` (${resultName(n.result).toLowerCase()})` : '')], style: 'ref' });
     if (n.commit) refs.push({ text: ['Commit: ', link(n.commit.sha.slice(0, 7), `https://github.com/${repo}/commit/${n.commit.sha}`), ...runs(` ${n.commit.title}`)], style: 'ref' });
     if (n.commit?.files.length) refs.push(T(`Changed files: ${n.commit.files.slice(0, 12).join(', ')}${n.commit.files.length > 12 ? ` and ${n.commit.files.length - 12} more` : ''}`, { style: 'ref' }));
     if (refs.length) body.push({ stack: refs, margin: [0, 2, 0, 0] });
