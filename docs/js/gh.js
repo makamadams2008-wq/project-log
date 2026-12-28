@@ -144,6 +144,11 @@ export async function listFiles(repo) {
 export async function ticketEvents(repo, n) { // when it was finished or opened again
   return (await pages(`/repos/${repo}/issues/${n}/events`, 3)).filter(e => e.event === 'closed' || e.event === 'reopened').map(e => ({ at: e.created_at, what: e.event }));
 }
+export const projectFiles = async repo => (await gh(`/repos/${repo}/git/trees/HEAD?recursive=1`)).tree.filter(f => f.type === 'blob').map(f => f.path);
+export async function dropLabel(repo, name) { // takes it off every ticket too
+  local.set('made:' + repo, local.get('made:' + repo, []).filter(x => x !== name));
+  try { await gh(`/repos/${repo}/labels/${encodeURIComponent(name)}`, { method: 'DELETE' }); } catch (e) { if (e.status !== 404) throw e; }
+}
 export const readOptions = repo => readJson(repo, 'options.json');
 export async function readJson(repo, file) {
   try {

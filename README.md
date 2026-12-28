@@ -50,6 +50,14 @@ It checks for changes every 30 seconds and shows open tickets from every project
 
 The order within a column is kept on each device. Everything else is shared.
 
+## Parts list
+
+**Parts** keeps a list of everything the project is made of. Type a line such as `4x 10mm bearings $15.55 Temu`, or paste a shop link, and the quantity, price, shop and system are picked out for you. CAD files in the repo that aren't in the list yet are offered under **Found in your files**, and a commit with new ones offers to log them from its note. The PDF includes the list with a total. To open straight to this page, use the address with `#parts` on the end.
+
+## Removing tags
+
+Click **Remove tags** under the options on a note or ticket, then the tag. It also comes off any tickets that use it. Saved notes keep it.
+
 ## Deleting
 
 Every ticket and saved note has a **Delete** button once you open it. Finished tickets are listed at the bottom of the **Tickets** page. Deleting a ticket is permanent. A deleted note can be put back with **Undo** for a few seconds, and an old copy stays in the branch's history.
@@ -79,6 +87,7 @@ Under **Past notes**, choose **Make a PDF**. It includes a contents page, every 
 | Notes | `notes/` on the project's `project-log` branch |
 | Screenshots | `screenshots/` on the same branch |
 | Category options | `options.json` on the same branch |
+| Parts list | `parts.json` on the same branch |
 | Words you added to the checker | `words.json` on the same branch |
 | Your wording before fixes | `originals/` on the same branch |
 | Unfinished notes and the token | Only on the device you are using |

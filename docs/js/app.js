@@ -2,6 +2,7 @@ import { local, drafts, blobs, wipe } from './store.js';
 import * as G from './gh.js';
 import { CATS, RESULTS, resultName, startOptions, mergeOptions, localStamp, slug, titleFor, toMarkdown, fromMarkdown } from './notes.js';
 import { el, $, toast } from './ui.js';
+import { partsPage, getParts } from './parts.js';
 
 const LANES = G.LANES;
 const short = repo => repo.split('/')[1] || repo;
@@ -33,6 +34,7 @@ function useProject(repo) {
   finished.open = false; finished.lastChild.replaceChildren();
   drawNote(); drawTickets();
   if (view === 'past') showPast();
+  if (view === 'parts') parts.load();
   if (!repo || !local.get('token')) return;
   loadTickets();
   G.readOptions(repo).then(o => {
@@ -195,7 +197,7 @@ function drawNote() {
     known ? '' : el('button', { type: 'button', onclick: addMissing }, `Add ${short(draft.project)} to your projects`));
   drawShots(); drawCats(); drawTicketPicker(); grow();
   if (fixes.for !== draft.id) Object.assign(fixes, { for: draft.id, list: null, skip: new Set() });
-  drawCheck();
+  drawCheck(); offerParts().catch(() => {});
 }
 async function addMissing() {
   toast(`Adding ${short(draft.project)}…`);
@@ -222,8 +224,9 @@ function chipRow(c, scope, chosen, set) {
     document.querySelector(`[data-key="${CSS.escape(`${scope}/${c.id}/${v}`)}"]`)?.focus();
   };
   return el('div.cat', { role: 'group', 'aria-label': c.name }, el('span.cat-name', {}, c.name), el('div.chips', {},
+    pruning ? options[c.id].map(v => el('button.chip.prune', { type: 'button', 'aria-label': `Remove ${v}`, onclick: () => dropOption(c, v) }, v, el('span', { 'aria-hidden': true }, '×'))) :
     [...new Set([...options[c.id], ...chosen])].map(v => el('button.chip', { type: 'button', 'data-key': `${scope}/${c.id}/${v}`, 'aria-pressed': String(chosen.includes(v)), onclick: () => pick(v) }, v)),
-    el('button.chip.other', { type: 'button', onclick: e => {
+    !pruning && el('button.chip.other', { type: 'button', onclick: e => {
       const box = el('input.chip', { 'aria-label': `Other ${c.name.toLowerCase()}`, maxLength: 40, onblur: () => {
         const v = box.value.trim().replace(/,/g, ' ');
         const known = v && learn(c, v);
@@ -233,12 +236,36 @@ function chipRow(c, scope, chosen, set) {
       e.currentTarget.replaceWith(box); box.focus();
     } }, 'Other')));
 }
+// Tidying up: every option shows a cross, and clicking one removes it for good.
+let pruning = false;
+const pruneButton = () => el('button.quiet.prune-toggle', { type: 'button', 'aria-pressed': String(pruning), onclick: () => { pruning = !pruning; drawCats(); drawTickets(); } }, pruning ? 'Finished removing' : 'Remove tags');
+function dropOption(c, v) {
+  const repo = project, label = `${c.id}: ${v}`;
+  if (!repo) return;
+  ask(`Remove “${v}”?`, `It won’t be offered under ${c.name} any more, and it comes off any tickets that use it. Notes you’ve already saved keep it.`, null, async () => {
+    const o = mergeOptions(await G.readOptions(repo) || startOptions(), local.get('pending:' + repo));
+    o[c.id] = o[c.id].filter(x => x !== v);
+    await G.saveFiles(repo, [{ path: 'options.json', text: JSON.stringify(o, null, 2) + '\n' }], `Remove ${label}`);
+    local.set('options:' + repo, o); local.del('pending:' + repo);
+    await G.dropLabel(repo, label);
+    if (project !== repo) return;
+    options = o;
+    if (c.many) draft[c.id] = draft[c.id].filter(x => x !== v); else if (draft[c.id] === v) draft[c.id] = '';
+    for (const s of draft.shots) if (c.id === 'tool' && s.tool === v) s.tool = '';
+    if (newTags[c.id]) newTags[c.id] = newTags[c.id].filter(x => x !== v);
+    const strip = t => ({ ...t, labels: t.labels.filter(l => l !== label), tags: { ...t.tags, [c.id]: (t.tags[c.id] || []).filter(x => x !== v) } });
+    tickets.list = tickets.list.map(strip);
+    for (const f of tickets.fresh.values()) if (f.ticket) f.ticket = strip(f.ticket);
+    local.set('tickets:' + repo, tickets.list);
+    touch(); drawShots(); drawCats(); drawTickets(); toast(`Removed ${v}.`);
+  }, 'Remove');
+}
 function drawCats() {
   if (!draft) return;
   $('#cats').replaceChildren(...CATS.map(c => chipRow(c, 'note', [draft[c.id]].flat().filter(Boolean), v => {
     draft[c.id] = c.many ? v : v[0] || '';
     touch(); afterPress(drawCats);
-  })));
+  })), pruneButton());
 }
 async function syncOptions(repo) {
   afterPress(drawCats); // notes offer it straight away
@@ -273,7 +300,7 @@ function drawResult() { // only for notes about a problem
 // ---------- spelling and grammar ----------
 const fixes = { for: null, list: null, skip: new Set(), busy: false };
 let checkTimer;
-const parts = d => [{ id: 'title', name: 'Title', get: () => d.title, set: v => { d.title = v; } }, { id: 'body', name: '', get: () => d.body, set: v => { d.body = v; } },
+const textFields = d => [{ id: 'title', name: 'Title', get: () => d.title, set: v => { d.title = v; } }, { id: 'body', name: '', get: () => d.body, set: v => { d.body = v; } },
   ...d.shots.map(s => ({ id: s.id, name: 'Caption', get: () => s.caption, set: v => { s.caption = v; } }))];
 async function runCheck() {
   const d = draft;
@@ -283,7 +310,7 @@ async function runCheck() {
     const { check } = await import('./check.js');
     if (!local.get('words:' + d.project)) local.set('words:' + d.project, (d.project && local.get('token') && await G.readJson(d.project, 'words.json').catch(() => null)) || []);
     const words = [...local.get('words:' + d.project, []), ...Object.values(options).flat(), short(d.project || '')], found = [];
-    for (const p of parts(d)) for (const f of await check(p.get(), words)) if (!fixes.skip.has(f.kind + f.word)) found.push({ ...f, part: p, text: p.get() });
+    for (const p of textFields(d)) for (const f of await check(p.get(), words)) if (!fixes.skip.has(f.kind + f.word)) found.push({ ...f, part: p, text: p.get() });
     if (draft !== d) return;
     fixes.list = found;
   } catch (e) { fail(e); }
@@ -494,7 +521,7 @@ function drawNewTags() {
     newTags = { ...newTags, [c.id]: v };
     if (learned) syncOptions(project);
     afterPress(drawNewTags);
-  })));
+  })), pruneButton());
 }
 const lists = el('div', { id: 'lists' });
 const finished = el('details', { id: 'finished', ontoggle: () => { if (finished.open) drawFinished(); } }, el('summary', {}, 'Finished tickets'), el('div'));
@@ -514,11 +541,11 @@ async function drawFinished() {
 
 // ---------- deleting ----------
 const gone = new Set(); // deleted just now, in case GitHub's list still has them
-function ask(title, text, extra, go) {
+function ask(title, text, extra, go, verb = 'Delete') {
   const note = el('p.hint', { role: 'status' }), yes = el('button.main.red', { type: 'button', onclick: async () => {
-    yes.disabled = true; note.textContent = 'Deleting…';
-    try { await go(); closeDialog(); } catch (e) { note.textContent = `Not deleted. ${e.message}`; yes.disabled = false; }
-  } }, 'Delete');
+    yes.disabled = true; note.textContent = 'One moment…';
+    try { await go(); closeDialog(); } catch (e) { note.textContent = `${verb === 'Delete' ? 'Not deleted' : 'Not removed'}. ${e.message}`; yes.disabled = false; }
+  } }, verb);
   openDialog(dialogHead(title), el('p', {}, text), extra || '', note, el('div.row', {}, yes, el('button.quiet', { type: 'button', autofocus: true, onclick: closeDialog }, 'Keep it')));
 }
 // Takes notes away with their pictures. Returns what is needed to put them back.
@@ -684,7 +711,7 @@ function drawTickets() {
               if (learned) syncOptions(t.repo);
               if (labels.join() === cur.labels.join()) return afterPress(drawTickets);
               edit(cur, { labels }, { labels, tags });
-            }))),
+            })), pruneButton()),
             el('div.row', {}, LANES.filter(x => x.id !== t.lane).map(x => el('button.quiet', { type: 'button', onclick: () => { const labels = G.laneLabels(tickets.list.find(y => y.n === t.n) || t, x.id); edit(t, { labels }, { labels, lane: x.id, problem: labels.includes('problem') }); } }, `Move to ${x.one}`)),
               t.problem && el('button.quiet', { type: 'button', onclick: () => { Object.assign(past, { mode: 'problems', problem: t.n }); show('past'); } }, 'Timeline'),
               t.problem && t.lane !== 'problem' && el('button.quiet', { type: 'button', onclick: () => { const labels = t.labels.filter(l => l !== 'problem'); edit(t, { labels }, { labels, problem: false }); } }, 'Not a problem'),
@@ -785,7 +812,7 @@ async function exportPdf(btn, notes) {
   btn.disabled = true;
   try {
     const { makePdf, save } = await import('./pdf.js');
-    const { blob, missing } = await makePdf({ project: short(repo), repo, notes, filter, tickets: (await G.allTickets(repo)).filter(t => !gone.has(`${repo}#${t.n}`)), getPicture: file => loadPicture(repo, file), onStep: t => { btn.textContent = t; } });
+    const { blob, missing } = await makePdf({ project: short(repo), repo, notes, filter, tickets: (await G.allTickets(repo)).filter(t => !gone.has(`${repo}#${t.n}`)), parts: await getParts(repo), getPicture: file => loadPicture(repo, file), onStep: t => { btn.textContent = t; } });
     save(blob, `${short(repo)} documentation${filter ? ' (filtered)' : ''}.pdf`);
     toast(missing ? `PDF saved, but ${missing} picture${missing > 1 ? 's' : ''} couldn’t be loaded.` : 'PDF saved to your downloads.');
   } catch (e) { fail(e); }
@@ -830,19 +857,30 @@ function drawPast() {
   box.replaceChildren(modes(), el('div.filters', {}, search, picks), results);
 }
 
+// ---------- parts ----------
+const parts = partsPage({ project: () => project, ask, fail });
+async function offerParts() { // a commit with new CAD files offers to log them
+  const d = draft, c = d?.commit;
+  if (!c || d.project !== project || !local.get('token')) return;
+  const n = (await parts.newIn(c.files)).length, strip = $('#commit');
+  if (!n || draft !== d || strip.querySelector('.log-parts')) return;
+  strip.append(el('button.log-parts', { type: 'button', onclick: () => show('parts') }, `Log ${n} new part${n > 1 ? 's' : ''} from this commit`));
+}
+
 // ---------- getting around ----------
 function show(v) {
   view = v; document.body.dataset.view = v;
-  $('#write').hidden = v === 'past'; $('#past').hidden = v !== 'past';
+  $('#write').hidden = v === 'past' || v === 'parts'; $('#past').hidden = v !== 'past'; $('#parts').hidden = v !== 'parts';
   document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.dataset.view === v ? 'page' : 'false'));
   if (v === 'past') showPast();
+  if (v === 'parts') { parts.load(); parts.focus(); }
   scrollTo(0, 0);
 }
 // Links from the laptop: "#new" for a blank note, "#c=…" for a note about a commit.
 function readLink() {
   const h = location.hash; if (!h) return null;
   history.replaceState(null, '', location.pathname);
-  if (h === '#tickets') return { view: 'tickets' };
+  if (h === '#tickets' || h === '#parts') return { view: h.slice(1) };
   if (!h.startsWith('#c=')) return {};
   try {
     const d = JSON.parse(new TextDecoder().decode(G.unb64(h.slice(3).replace(/-/g, '+').replace(/_/g, '/'))));
