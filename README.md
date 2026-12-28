@@ -50,9 +50,17 @@ It checks for changes every 30 seconds and shows open tickets from every project
 
 The order within a column is kept on each device. Everything else is shared.
 
-## Parts list
+## Bill of materials
 
-**Parts** keeps a list of everything the project is made of. Type a line such as `4x 10mm bearings $15.55 Temu`, or paste a shop link, and the quantity, price, shop and system are picked out for you. CAD files in the repo that aren't in the list yet are offered under **Found in your files**, and a commit with new ones offers to log them from its note. The PDF includes the list with a total. To open straight to this page, use the address with `#parts` on the end.
+**Parts** keeps a list of everything the project is made of. Type a line such as `20x 10mm bearings $15.55 Temu 4 per layer`, or paste a shop link, and the details are picked out for you. CAD files in the repo that aren't in the list yet are offered under **Found in your files**, and a commit with new ones offers to log them from its note.
+
+- **Summary:** cost per layer, how many you can build now, what runs out first, and what to buy for the number you plan. A layer can be called anything, set under **One is called a**.
+- **Built so far:** raise this as you finish layers, and the parts they used come off **Left**.
+- **Sorting and filters:** click a column heading to sort. Filter by use, status, system or shop.
+- **Shared supplies** such as solder: leave **Per layer** blank and they stay out of the cost per layer.
+- **Downloads:** a PDF or a spreadsheet (CSV) of whatever is showing.
+
+A part marked **Needed** isn't counted as stock. To open straight to this page, use the address with `#parts` on the end.
 
 ## Removing tags
 
@@ -87,7 +95,7 @@ Under **Past notes**, choose **Make a PDF**. It includes a contents page, every 
 | Notes | `notes/` on the project's `project-log` branch |
 | Screenshots | `screenshots/` on the same branch |
 | Category options | `options.json` on the same branch |
-| Parts list | `parts.json` on the same branch |
+| Parts list, and how many are planned and built | `parts.json` and `build.json` on the same branch |
 | Words you added to the checker | `words.json` on the same branch |
 | Your wording before fixes | `originals/` on the same branch |
 | Unfinished notes and the token | Only on the device you are using |

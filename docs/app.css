@@ -131,15 +131,37 @@ button:disabled, form[inert] { opacity: .55; }
 #found li > span { min-width: 0; overflow-wrap: anywhere; }
 #found small, .part-name small { display: block; font-weight: 500; }
 #found .row { margin: 0; flex-wrap: nowrap; }
-.part { border-top: 1px solid var(--line); }
-.part-row { display: grid; grid-template-columns: minmax(0, 1fr) 56px 100px 160px; gap: 14px; align-items: center; }
-.part-name { padding: 10px 0; font-weight: 650; overflow-wrap: anywhere; }
-.part-qty { color: var(--soft); }
-.part-price { text-align: right; font-variant-numeric: tabular-nums; }
-.part-more { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; padding: 4px 0 18px; }
+#build { background: var(--card); border-radius: 18px; box-shadow: 0 0 26px rgb(120 160 190 / .13); padding: 18px 22px; margin-bottom: 22px; }
+#build h2 { font-size: 21px; padding-bottom: 11px; margin-bottom: 14px; background: linear-gradient(90deg, var(--c) 0% 59%, transparent 59% 60.5%, var(--c) 60.5% 66%, transparent 66% 67.5%, var(--c) 67.5% 71.5%, transparent 71.5% 73%, var(--c) 73% 76.5%, transparent 76.5% 78%, var(--c) 78% 81%, transparent 81% 82.5%, var(--c) 82.5% 84.5%, transparent 84.5% 86%, var(--c) 86% 87.4%, transparent 87.4% 89%, var(--c) 89% 90.1%, transparent 90.1% 91.7%, var(--c) 91.7% 92.6%, transparent 92.6% 94.2%, var(--c) 94.2% 95%, transparent 95% 96.6%, var(--c) 96.6% 97.3%, transparent 97.3% 98.9%, var(--c) 98.9% 99.5%, transparent 99.5%) 0 100% / 100% 3px no-repeat; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; }
+.fact { background: var(--well); box-shadow: var(--in); border-radius: 14px; padding: 12px 16px; border-left: 3px solid var(--c); }
+.fact.good { --c: #35BE74; } .fact.bad { --c: #EBAE3C; }
+.fact b { display: block; font-size: 23px; line-height: 1.2; }
+.fact span, .fact small { display: block; }
+.fact small { margin-top: 5px; overflow-wrap: anywhere; }
+.build-set { display: flex; flex-wrap: wrap; gap: 12px 16px; margin-top: 16px; }
+.build-set .pf { width: 130px; }
+#part-list table { width: 100%; border-collapse: collapse; }
+#part-list th { text-align: left; vertical-align: bottom; padding: 0 8px 7px; font-weight: 600; }
+#part-list th button { color: var(--soft); font-size: 15px; text-align: inherit; }
+#part-list th[aria-sort] button { color: var(--ink); }
+#part-list th[aria-sort=descending] button::after { content: ' ↓'; }
+#part-list th[aria-sort=ascending] button::after { content: ' ↑'; }
+#part-list td { padding: 8px; vertical-align: top; }
+#part-list th:first-child, #part-list td:first-child { padding-left: 0; }
+#part-list th:last-child, #part-list td:last-child { padding-right: 0; }
+#part-list .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.part-row, #part-list tfoot td { border-top: 1px solid var(--line); }
+#part-list tfoot { font-weight: 700; }
+.part-row .low { color: #FFB4AE; }
+.part-name { font-weight: 650; overflow-wrap: anywhere; }
+.part-note { font-size: 14px; color: var(--soft); max-width: 46ch; margin-top: 3px; border-left: 2px solid var(--line); padding-left: 9px; }
+.part-status select { min-width: 142px; padding: 5px 10px !important; }
+.part-more { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 16px; padding: 2px 0 12px; }
 .part-more .row { grid-column: 1 / -1; margin: 0; }
 .pf { color: var(--soft); font-size: 15px; }
 .pf input, .pf select { display: block; margin-top: 3px; color: var(--ink); font-size: 17px; }
+#part-export { margin-top: 16px; }
 #part-list > .hint { margin-top: 14px; }
 
 /* Dragging */
@@ -259,9 +281,17 @@ dialog form .main { margin-top: 6px; }
   .shot { grid-template-columns: 96px 1fr; }
   main > #parts { padding: 0; }
   #add-part { grid-template-columns: minmax(0, 1fr); }
-  .part-row { grid-template-columns: minmax(0, 1fr) 44px 84px; gap: 4px 10px; padding-bottom: 10px; }
-  #add-part .lanes span { white-space: nowrap; padding: 4px 10px; font-size: 15px; }
   .part-row select { grid-column: 1 / -1; }
+  #add-part .lanes span { white-space: nowrap; padding: 4px 10px; font-size: 15px; }
+  #part-list table, #part-list tbody, #part-list tfoot, #part-list td.part-open { display: block; }
+  #part-list thead { display: none; }
+  #part-list tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 10px; padding: 10px 0; }
+  #part-list tbody tr + tr { display: block; padding-top: 0; }
+  #part-list td { padding: 3px 0; border: 0 !important; }
+  #part-list td.part-cell, #part-list td.part-status, #part-list tfoot td:first-child { grid-column: 1 / -1; }
+  #part-list .num { text-align: left; }
+  #part-list td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; color: var(--soft); font-weight: 500; }
+  #part-list tfoot td:empty { display: none; }
   .part-more { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #connect { margin: 12px; padding: 26px 22px; }
 }
